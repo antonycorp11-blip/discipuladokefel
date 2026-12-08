@@ -1,94 +1,263 @@
-import { BookOpen, Calendar, Bell, Loader2, QrCode, AlertCircle, X, Award, Sparkles, CheckCircle, Share2 } from "lucide-react";
+import { useState, useEffect, useCallback } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { useAuth } from "@/context/AuthContext";
-import { useState, useEffect } from "react";
-import { supabase, type KefelEvento, type KefelCelula } from "@/lib/supabase";
+import {
+  BookOpen,
+  Calendar,
+  Award,
+  Trophy,
+  HeartHandshake,
+  Share2,
+  Heart,
+  ChevronRight,
+  MapPin,
+  Clock,
+  CheckCircle2,
+  Loader2,
+  Sparkles,
+  Crown,
+  X,
+  QrCode,
+  AlertCircle,
+  Copy,
+} from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import { SocialFeed } from "./SocialFeed";
-import { BIBLE_BOOKS } from "@/data/bible";
+import { useAuth } from "@/context/AuthContext";
+import { supabase, type KefelEvento, type KefelOracao } from "@/lib/supabase";
+import { findBookByIdOrName, getDailyVerse, TOTAL_BIBLE_CHAPTERS } from "@/data/bible";
 
-const VERSES = [
-  { text: "Lâmpada para os meus pés é tua palavra e luz, para o meu caminho.", ref: "Salmos 119:105" },
-  { text: "O que diz a palavra de Deus não volta vazia, mas cumpre o seu propósito.", ref: "Isaías 55:11" },
-  { text: "Posso todas as coisas naquele que me fortalece.", ref: "Filipenses 4:13" },
-  { text: "O Senhor é o meu pastor, nada me faltará.", ref: "Salmos 23:1" },
-];
+interface MiniRankItem {
+  id: string;
+  nome: string;
+  avatar_url?: string | null;
+  segundos: number;
+}
 
-const VERSE = VERSES[Math.floor(Math.random() * VERSES.length)];
+function getSundayStartISO() {
+  const now = new Date();
+  const sunday = new Date(now);
+  sunday.setDate(now.getDate() - now.getDay());
+  sunday.setHours(0, 0, 0, 0);
+  return sunday.toISOString();
+}
+
+function formatDuration(secs: number) {
+  if (!secs) return "0 min";
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m} min`;
+  return `${secs}s`;
+}
 
 export function Home() {
-  const { user, showToast, refreshProfile, setUser } = useAuth();
+  const { user, showToast, setUser } = useAuth();
   const navigate = useNavigate();
-  const [upcomingEvents, setUpcomingEvents] = useState<any[]>([]);
-  const [meuGrupo, setMeuGrupo] = useState<KefelCelula | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [selectedEvent, setSelectedEvent] = useState<any>(null);
-  const [subscribing, setSubscribing] = useState(false);
-  const [claiming, setClaiming] = useState(false);
-  const [inscribedIds, setInscribedIds] = useState<string[]>([]);
-  const [canClaimCulto, setCanClaimCulto] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
 
+  const dailyVerse = getDailyVerse();
+
+  const [upcomingEvents, setUpcomingEvents] = useState<KefelEvento[]>([]);
+  const [inscribedIds, setInscribedIds] = useState<string[]>([]);
+  const [recentPrayers, setRecentPrayers] = useState<KefelOracao[]>([]);
+  const [topReaders, setTopReaders] = useState<MiniRankItem[]>([]);
+  const [myWeeklySecs, setMyWeeklySecs] = useState(0);
+  const [myRankPos, setMyRankPos] = useState<number | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const [selectedEvent, setSelectedEvent] = useState<KefelEvento | null>(null);
+  const [subscribing, setSubscribing] = useState(false);
+  const [claiming, setClaiming] = useState(false);
+  const [canClaimCulto, setCanClaimCulto] = useState(false);
+  const [dailyFavorited, setDailyFavorited] = useState(false);
+
+  // Verifica janela real do selo de culto: Domingo >= 18h até Segunda 23h59
   useEffect(() => {
     if (!user) return;
-    fetchData();
+    const now = new Date();
+    const day = now.getDay(); // 0 = Domingo, 1 = Segunda
+    const hours = now.getHours();
+    const isWindow = (day === 0 && hours >= 18) || day === 1;
 
-    // Lógica para Regate de Selo de Culto (Somente Domingo 20:00 até Seg 23:59)
-    const checkClaimable = () => {
-      const now = new Date();
-      const day = now.getDay(); // 0 is Sunday, 1 is Monday
-      const hours = now.getHours();
+    if (!isWindow) {
+      setCanClaimCulto(false);
+      return;
+    }
 
-      let isWindow = false;
-      if (day === 0 && hours >= 20) isWindow = true; // Domingo pos 20h
-      if (day === 1) isWindow = true; // Segunda inteira
-      
-      // FOR TESTING, ALWAYS TRUE! Remove or comment out after testing:
-      isWindow = true; 
+    if (!user.last_culto_claim) {
+      setCanClaimCulto(true);
+      return;
+    }
 
-      if (isWindow) {
-        if (!user.last_culto_claim) {
-          setCanClaimCulto(true);
-        } else {
-          const lastClaim = new Date(user.last_culto_claim);
-          // Determine the start of THIS Sunday's window
-          const sunday = new Date();
-          sunday.setDate(sunday.getDate() - (sunday.getDay() === 0 ? 0 : sunday.getDay() === 1 ? 1 : sunday.getDay()));
-          sunday.setHours(20, 0, 0, 0);
-          
-          if (lastClaim < sunday) {
-             setCanClaimCulto(true);
-          }
-        }
-      }
-    };
-    checkClaimable();
+    const lastClaim = new Date(user.last_culto_claim);
+    const sundayWindowStart = new Date(now);
+    sundayWindowStart.setDate(now.getDate() - day);
+    sundayWindowStart.setHours(18, 0, 0, 0);
+
+    setCanClaimCulto(lastClaim < sundayWindowStart);
   }, [user]);
 
-  // Handle URL deep-linking for events
-  useEffect(() => {
-    const eventId = searchParams.get('evento');
-    if (eventId && upcomingEvents.length > 0) {
-      const targetEvent = upcomingEvents.find(e => e.id === eventId);
-      if (targetEvent && (!selectedEvent || selectedEvent.id !== eventId)) {
-        setSelectedEvent(targetEvent);
-        // Clean URL to avoid reopening on refresh if closed manually
-        setSearchParams({}, { replace: true });
-      }
-    }
-  }, [searchParams, upcomingEvents, selectedEvent, setSearchParams]);
-
-  const fetchData = async () => {
-    const now = new Date().toISOString();
+  const loadDashboard = useCallback(async () => {
+    if (!user) return;
     setLoading(true);
-    const { data: eventsData } = await supabase.from("kefel_eventos").select("*").gte("data_hora", now).order("data_hora", { ascending: true }).limit(3);
-    const { data: inscData } = await supabase.from("kefel_eventos_inscritos").select("evento_id").eq("user_id", user?.id);
-    const { data: celData } = user?.celula_id ? await supabase.from("kefel_celulas").select("*").eq("id", user.celula_id).single() : { data: null };
+    const nowIso = new Date().toISOString();
+    const sundayIso = getSundayStartISO();
 
-    setUpcomingEvents((eventsData || []) as any[]);
-    setInscribedIds(((inscData as any[]) || []).map((i: any) => i.evento_id));
-    setMeuGrupo(celData as KefelCelula);
+    const [eventsRes, inscRes, prayersRes, logsRes, profilesRes] = await Promise.all([
+      supabase
+        .from("kefel_eventos")
+        .select("*")
+        .gte("data_hora", nowIso)
+        .order("data_hora", { ascending: true })
+        .limit(3),
+      supabase.from("kefel_eventos_inscritos").select("evento_id").eq("user_id", user.id),
+      supabase
+        .from("kefel_oracao")
+        .select("id, user_id, texto, created_at")
+        .order("created_at", { ascending: false })
+        .limit(3),
+      supabase
+        .from("kefel_leitura_logs")
+        .select("user_id, tempo_segundos")
+        .gte("created_at", sundayIso),
+      supabase.from("kefel_profiles").select("id, nome, avatar_url, tempo_leitura_total"),
+    ]);
+
+    setUpcomingEvents((eventsRes.data || []) as KefelEvento[]);
+    setInscribedIds((inscRes.data || []).map((i: any) => i.evento_id));
+
+    const profiles = (profilesRes.data || []) as Array<{
+      id: string;
+      nome: string;
+      avatar_url?: string | null;
+      tempo_leitura_total?: number;
+    }>;
+    const profileMap = new Map(profiles.map((p) => [p.id, p]));
+
+    const enrichedPrayers: KefelOracao[] = (prayersRes.data || []).map((o: any) => ({
+      ...o,
+      profile: profileMap.get(o.user_id) || { nome: "Membro", avatar_url: null },
+    }));
+    setRecentPrayers(enrichedPrayers);
+
+    // Ranking ao vivo da semana
+    const weeklyTotals: Record<string, number> = {};
+    (logsRes.data || []).forEach((l: any) => {
+      weeklyTotals[l.user_id] = (weeklyTotals[l.user_id] || 0) + Number(l.tempo_segundos || 0);
+    });
+
+    const sorted: MiniRankItem[] = Object.entries(weeklyTotals)
+      .filter(([, s]) => s > 0)
+      .map(([uid, segundos]) => {
+        const p = profileMap.get(uid);
+        return {
+          id: uid,
+          nome: p?.nome || "Membro",
+          avatar_url: p?.avatar_url,
+          segundos,
+        };
+      })
+      .sort((a, b) => b.segundos - a.segundos);
+
+    setTopReaders(sorted.slice(0, 3));
+    setMyWeeklySecs(weeklyTotals[user.id] || 0);
+    const idx = sorted.findIndex((r) => r.id === user.id);
+    setMyRankPos(idx >= 0 ? idx + 1 : null);
+
     setLoading(false);
+  }, [user]);
+
+  useEffect(() => {
+    loadDashboard();
+  }, [loadDashboard]);
+
+  // Atualização em tempo real do mini-ranking quando alguém lê a Bíblia
+  useEffect(() => {
+    const channel = supabase
+      .channel("home-live-ranking")
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "kefel_leitura_logs" },
+        () => {
+          loadDashboard();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [loadDashboard]);
+
+  // Deep-link de evento (?evento=ID)
+  useEffect(() => {
+    const eventId = searchParams.get("evento");
+    if (!eventId) return;
+    const found = upcomingEvents.find((e) => e.id === eventId);
+    if (found) {
+      setSelectedEvent(found);
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, upcomingEvents, setSearchParams]);
+
+  const handleClaimCulto = async () => {
+    if (!user || claiming) return;
+    setClaiming(true);
+    const newCount = (user.cultos_presenca || 0) + 1;
+    const nowIso = new Date().toISOString();
+    const badges = Array.isArray(user.badges) ? [...user.badges] : [];
+    if (!badges.includes("culto")) badges.push("culto");
+
+    const { error } = await supabase
+      .from("kefel_profiles")
+      .update({
+        cultos_presenca: newCount,
+        last_culto_claim: nowIso,
+        badges,
+      })
+      .eq("id", user.id);
+
+    if (!error) {
+      setCanClaimCulto(false);
+      setUser({ ...user, cultos_presenca: newCount, last_culto_claim: nowIso, badges });
+      showToast("Selo de presença no culto resgatado!");
+    } else {
+      showToast("Não foi possível resgatar o selo.", "error");
+    }
+    setClaiming(false);
+  };
+
+  const handleFavoriteDailyVerse = async () => {
+    if (!user || dailyFavorited) return;
+    const [bookPart, refPart] = [
+      dailyVerse.ref.replace(/\s+\d+:.+$/, ""),
+      dailyVerse.ref.match(/(\d+):(\d+)/),
+    ];
+    const cap = refPart ? parseInt(refPart[1], 10) : dailyVerse.chapter;
+    const ver = refPart ? parseInt(refPart[2], 10) : 1;
+
+    const { error } = await supabase.from("kefel_favoritos").insert({
+      user_id: user.id,
+      livro: bookPart,
+      capitulo: cap,
+      versiculo: ver,
+      texto: dailyVerse.text,
+    });
+    if (!error) {
+      setDailyFavorited(true);
+      showToast("Versículo salvo nos seus favoritos!");
+    } else {
+      showToast("Erro ao salvar versículo.", "error");
+    }
+  };
+
+  const handleShareDailyVerse = () => {
+    const msg = `Versículo do Dia:\n\n"${dailyVerse.text}"\n— ${dailyVerse.ref}\n\nKefel Discipulado`;
+    if (navigator.share) {
+      navigator.share({ text: msg }).catch(() => {});
+    } else {
+      navigator.clipboard.writeText(msg);
+      showToast("Versículo copiado!", "info");
+    }
   };
 
   const handleInscribe = async () => {
@@ -96,294 +265,484 @@ export function Home() {
     setSubscribing(true);
     const { error } = await supabase.from("kefel_eventos_inscritos").insert({
       evento_id: selectedEvent.id,
-      user_id: user.id
+      user_id: user.id,
     });
     if (!error) {
-      setInscribedIds(prev => [...prev, selectedEvent.id]);
+      setInscribedIds((prev) => [...prev, selectedEvent.id]);
+      showToast("Inscrição confirmada!");
       setSelectedEvent(null);
-      showToast("Inscrição confirmada! 🚀");
     } else {
-      showToast("Erro ao se inscrever", "error");
+      showToast("Erro ao confirmar inscrição.", "error");
     }
     setSubscribing(false);
   };
 
-  const handleClaimBadge = async () => {
-    if (!user || claiming) return;
-    setClaiming(true);
-    const newCount = (user.cultos_presenca || 0) + 1;
-    const now = new Date().toISOString();
+  const greeting = (() => {
+    const h = new Date().getHours();
+    if (h >= 5 && h < 12) return "Bom dia";
+    if (h >= 12 && h < 18) return "Boa tarde";
+    return "Boa noite";
+  })();
 
-    // Adiciona 'culto' ao array de badges se ainda não tiver
-    const currentBadges: string[] = Array.isArray(user.badges) ? [...user.badges] : [];
-    if (!currentBadges.includes('culto')) currentBadges.push('culto');
-
-    const { error } = await supabase.from("kefel_profiles").update({
-      cultos_presenca: newCount,
-      last_culto_claim: now,
-      badges: currentBadges
-    }).eq("id", user.id);
-
-    if (!error) {
-      setCanClaimCulto(false);
-      showToast("🪙 Selo do Culto resgatado!", "success");
-      
-      // Atualizar estado local imediatamente para feedback instantâneo
-      const updatedUser = { ...user, cultos_presenca: newCount, last_culto_claim: now, badges: currentBadges };
-      setUser(updatedUser);
-      
-    } else {
-      console.error("Erro ao resgatar selo:", error);
-      showToast("Erro ao resgatar selo", "error");
-    }
-    setClaiming(false);
-  };
-
-  const shareVerse = () => {
-    const msg = `Versículo do Dia:\n\n"${VERSE.text}"\n(${VERSE.ref})\n\nLido no Kefel App`;
-    if (navigator.share) navigator.share({ text: msg });
-    else { navigator.clipboard.writeText(msg); showToast("Copiado!", "info"); }
-  };
-
-  const [activeTab, setActiveTab] = useState<'hoje' | 'feed'>('hoje');
+  const lastReading = user?.last_bible_reading;
+  const lastBook = lastReading ? findBookByIdOrName(lastReading.bookId) : findBookByIdOrName("1");
+  const lastChapter = lastReading?.chapter || 1;
+  const completedCount = user?.bible_progress?.length || 0;
+  const biblePct = Math.min(Math.round((completedCount / TOTAL_BIBLE_CHAPTERS) * 1000) / 10, 100);
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#121212] pt-4 pb-24 transition-colors duration-500">
-      <header className="px-5 pt-8 flex items-center justify-between border-b border-gray-200 dark:border-white/5 bg-[#F8FAFC] dark:bg-[#121212] z-40 sticky top-0">
-        <div className="flex gap-6">
-          <button 
-            onClick={() => setActiveTab('hoje')}
-            className={`pb-3 font-bold text-[15px] relative transition-colors ${activeTab === 'hoje' ? 'text-gray-900 dark:text-white' : 'text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300'}`}
-          >
-            Hoje
-            {activeTab === 'hoje' && <motion.div layoutId="hometab" className="absolute bottom-0 left-0 right-0 h-[3px] bg-rose-500 rounded-t-full" />}
-          </button>
-          <button 
-            onClick={() => setActiveTab('feed')}
-            className={`pb-3 font-bold text-[15px] relative transition-colors flex items-center gap-1.5 ${activeTab === 'feed' ? 'text-gray-900 dark:text-white' : 'text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300'}`}
-          >
-            Feed
-            {activeTab !== 'feed' && <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse relative"><span className="absolute inset-0 bg-rose-500 rounded-full animate-ping opacity-75"></span></span>}
-            {activeTab === 'feed' && <motion.div layoutId="hometab" className="absolute bottom-0 left-0 right-0 h-[3px] bg-rose-500 rounded-t-full" />}
-          </button>
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-5 pb-10 space-y-6">
+      {/* Greeting & Quick Stats */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="font-heading text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+            {greeting}, {user?.nome?.split(" ")[0] || "Irmão(ã)"}
+          </h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            Que a Palavra fortaleça o seu dia hoje.
+          </p>
         </div>
-      </header>
 
-      {activeTab === 'feed' ? (
-        <div className="pt-4"><SocialFeed /></div>
-      ) : (
-        <div className="px-5 pt-6 pb-10 space-y-6">
-          <div className="flex items-center justify-between">
-            <h1 className="text-[22px] font-bold text-gray-900 dark:text-white tracking-tight">
-              {(() => {
-                const hour = new Date().getHours();
-                if (hour >= 5 && hour < 12) return "Bom dia";
-                if (hour >= 12 && hour < 18) return "Boa tarde";
-                return "Boa noite";
-              })()}, {user?.nome?.split(' ')[0] || "Visitante"}
-            </h1>
-            <div className="flex items-center gap-4">
-              <div className="flex items-center gap-1.5 text-gray-900 dark:text-white font-semibold flex-col">
-                <div className="flex items-center gap-1">
-                  <span className="text-lg font-black">{(user?.cultos_presenca || 0) + (user?.celulas_presenca || 0) + ((user as any)?.bible_progress?.length || 0) || 1}</span>
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="text-amber-400"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path></svg>
-                </div>
-              </div>
-              <button className="relative">
-                <Bell size={20} className="text-gray-900 dark:text-white" />
-                <div className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 bg-rose-500 rounded-full border-2 border-[#F8FAFC] dark:border-[#121212] flex items-center justify-center text-[8px] text-white font-bold">1</div>
-              </button>
-            </div>
-          </div>
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <Link
+            to="/ranking"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#1B3B6B]/40 transition-colors"
+          >
+            <Trophy size={15} className="text-amber-500" />
+            <span>{myRankPos ? `#${myRankPos} na semana` : "Ranking ao vivo"}</span>
+            <span className="text-slate-400">· {formatDuration(myWeeklySecs)}</span>
+          </Link>
 
-      {/* Banner de Gamificação: Resgate de Culto */}
+          <Link
+            to="/perfil"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#1B3B6B]/40 transition-colors"
+          >
+            <Award size={15} className="text-[#1B3B6B] dark:text-blue-400" />
+            <span>{user?.cultos_presenca || 0} cultos</span>
+          </Link>
+        </div>
+      </div>
+
+      {/* Banner de Resgate de Selo de Culto (Domingo 18h - Segunda 23h59) */}
       <AnimatePresence>
         {canClaimCulto && (
-          <motion.div 
-            initial={{ opacity: 0, y: -20, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.9 }}
-            className="mb-8"
+          <motion.div
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -12 }}
+            className="rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 p-5 text-white shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4"
           >
-            <div className="relative bg-gradient-to-r from-amber-500 to-orange-600 rounded-[2rem] p-5 shadow-xl shadow-orange-500/30 text-white overflow-hidden flex items-center justify-between group">
-              <div className="absolute -right-10 -top-10 w-32 h-32 bg-white/20 rounded-full blur-2xl" />
-              <div className="flex items-center gap-4 z-10">
-                <div className="w-12 h-12 bg-white/20 backdrop-blur-md rounded-2xl flex items-center justify-center shadow-inner">
-                  <Award className="text-yellow-100" size={24} />
-                </div>
-                <div>
-                  <h3 className="font-black italic uppercase tracking-tight leading-tight">Selo Disponível!</h3>
-                  <p className="text-[10px] font-black uppercase tracking-widest text-orange-100 mt-1 flex items-center gap-1"><Sparkles size={10} /> Culto Dominical</p>
-                </div>
+            <div className="flex items-center gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-white/20 flex items-center justify-center shrink-0">
+                <Sparkles size={24} />
               </div>
-              <button 
-                onClick={handleClaimBadge}
-                disabled={claiming}
-                className="z-10 bg-white text-orange-600 px-5 py-3 rounded-2xl font-black text-xs uppercase tracking-widest shadow-lg hover:scale-105 active:scale-95 transition-soft relative overflow-hidden"
-              >
-                {claiming ? <Loader2 size={16} className="animate-spin" /> : "Resgatar"}
-              </button>
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-amber-100">
+                  Culto Dominical
+                </p>
+                <h2 className="font-heading text-lg font-bold leading-snug">
+                  Resgate seu selo de presença!
+                </h2>
+                <p className="text-xs text-amber-50/90 mt-0.5">
+                  Disponível de domingo às 18h até segunda-feira às 23h59.
+                </p>
+              </div>
             </div>
+            <button
+              onClick={handleClaimCulto}
+              disabled={claiming}
+              className="px-5 py-2.5 rounded-xl bg-white text-orange-600 font-bold text-sm shadow-sm hover:bg-amber-50 active:scale-95 transition-all disabled:opacity-60 shrink-0"
+            >
+              {claiming ? <Loader2 size={18} className="animate-spin mx-auto" /> : "Resgatar Selo"}
+            </button>
           </motion.div>
         )}
       </AnimatePresence>
 
-          {/* Versículo Card Milimétrico */}
-          <div className="relative rounded-[16px] overflow-hidden bg-gray-900 shadow-md">
-            <div className="absolute inset-0 bg-gradient-to-b from-[#b77443]/90 to-gray-900/90 mix-blend-multiply z-0" />
-            <div className="relative z-10 p-5 flex flex-col justify-between min-h-[300px]">
+      {/* Main Grid: Verse of the Day + Continue Reading */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Versículo do Dia */}
+        <div className="lg:col-span-7 rounded-3xl bg-gradient-to-br from-[#1B3B6B] via-[#173059] to-[#0F1E3A] text-white p-6 sm:p-7 flex flex-col justify-between shadow-sm relative overflow-hidden">
+          <div className="absolute -right-12 -top-12 w-48 h-48 rounded-full bg-blue-400/15 blur-3xl pointer-events-none" />
+          <div className="relative z-10">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-blue-100 text-xs font-semibold">
+              <BookOpen size={13} /> Versículo do Dia
+            </span>
+            <p className="font-bible text-xl sm:text-2xl leading-relaxed mt-5 text-white/95">
+              “{dailyVerse.text}”
+            </p>
+            <p className="text-sm font-semibold text-blue-200 mt-4">{dailyVerse.ref}</p>
+          </div>
+
+          <div className="relative z-10 flex items-center justify-between gap-3 mt-7 pt-4 border-t border-white/10">
+            <button
+              onClick={() =>
+                navigate(`/biblia?book=${dailyVerse.bookId}&chapter=${dailyVerse.chapter}`)
+              }
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-white bg-white/15 hover:bg-white/25 px-3.5 py-2 rounded-xl transition-colors"
+            >
+              Ler capítulo <ChevronRight size={14} />
+            </button>
+
+            <div className="flex items-center gap-2">
+              <button
+                onClick={handleFavoriteDailyVerse}
+                aria-label="Favoritar versículo"
+                className={`p-2 rounded-xl transition-colors ${
+                  dailyFavorited
+                    ? "bg-rose-500/20 text-rose-300"
+                    : "bg-white/10 hover:bg-white/20 text-white"
+                }`}
+              >
+                <Heart size={17} className={dailyFavorited ? "fill-rose-400" : ""} />
+              </button>
+              <button
+                onClick={handleShareDailyVerse}
+                aria-label="Compartilhar versículo"
+                className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors"
+              >
+                <Share2 size={17} />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Right column: Continue Bible + Live Top 3 */}
+        <div className="lg:col-span-5 flex flex-col gap-5">
+          {/* Continuar Leitura */}
+          <Link
+            to="/biblia"
+            className="rounded-3xl bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/10 p-5 hover:border-[#1B3B6B]/40 transition-all group shadow-sm"
+          >
+            <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-white/80 text-[11px] font-normal tracking-wide">Versículo do Dia</p>
-                <p className="text-white font-bold text-sm mt-0.5">{VERSE.ref}</p>
-                
-                <p 
-                  className="mt-6 text-white text-[28px] leading-[1.25] max-w-[280px]" 
-                  style={{ fontFamily: "'Lora', 'Merriweather', 'PT Serif', serif" }}
+                <p className="text-xs font-semibold text-[#1B3B6B] dark:text-blue-400">
+                  Continuar Leitura
+                </p>
+                <h3 className="font-heading text-lg font-bold text-slate-900 dark:text-white mt-1">
+                  {lastBook.nome} {lastChapter}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  ARA · NTLH · A Mensagem disponíveis
+                </p>
+              </div>
+              <div className="w-11 h-11 rounded-2xl bg-blue-50 dark:bg-blue-500/10 text-[#1B3B6B] dark:text-blue-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                <BookOpen size={20} />
+              </div>
+            </div>
+
+            <div className="mt-4">
+              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 mb-1.5">
+                <span>Progresso na Bíblia</span>
+                <span className="font-semibold text-slate-700 dark:text-slate-200">
+                  {completedCount} cap. ({biblePct}%)
+                </span>
+              </div>
+              <div className="h-2 rounded-full bg-slate-100 dark:bg-white/10 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[#1B3B6B] dark:bg-blue-500 transition-all duration-700"
+                  style={{ width: `${Math.max(biblePct, completedCount > 0 ? 2 : 0)}%` }}
+                />
+              </div>
+            </div>
+          </Link>
+
+          {/* Ranking ao Vivo (Top 3) */}
+          <div className="rounded-3xl bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/10 p-5 shadow-sm flex-1 flex flex-col">
+            <div className="flex items-center justify-between mb-3.5">
+              <div className="flex items-center gap-2">
+                <span className="relative flex h-2.5 w-2.5">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
+                </span>
+                <h3 className="font-heading text-sm font-bold text-slate-900 dark:text-white">
+                  Ranking de Leitura · Ao Vivo
+                </h3>
+              </div>
+              <Link
+                to="/ranking"
+                className="text-xs font-semibold text-[#1B3B6B] dark:text-blue-400 hover:underline"
+              >
+                Ver tudo
+              </Link>
+            </div>
+
+            {loading ? (
+              <div className="flex-1 flex items-center justify-center py-4">
+                <Loader2 size={20} className="animate-spin text-slate-400" />
+              </div>
+            ) : topReaders.length === 0 ? (
+              <div className="flex-1 flex flex-col items-center justify-center text-center py-4">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Nenhuma leitura registrada nesta semana ainda.
+                </p>
+                <Link
+                  to="/biblia"
+                  className="mt-2 text-xs font-semibold text-[#1B3B6B] dark:text-blue-400 hover:underline"
                 >
-                  {VERSE.text}
+                  Seja o primeiro a ler hoje!
+                </Link>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {topReaders.map((r, idx) => (
+                  <Link
+                    key={r.id}
+                    to={`/perfil/${r.id}`}
+                    className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-slate-50 dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                          idx === 0
+                            ? "bg-amber-400 text-amber-950"
+                            : idx === 1
+                            ? "bg-slate-300 text-slate-800"
+                            : "bg-orange-300 text-orange-950"
+                        }`}
+                      >
+                        {idx === 0 ? <Crown size={13} /> : idx + 1}
+                      </span>
+                      <div className="w-7 h-7 rounded-full bg-[#1B3B6B] text-white flex items-center justify-center text-xs font-bold overflow-hidden shrink-0">
+                        {r.avatar_url ? (
+                          <img src={r.avatar_url} alt={r.nome} className="w-full h-full object-cover" />
+                        ) : (
+                          r.nome.charAt(0).toUpperCase()
+                        )}
+                      </div>
+                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                        {r.nome}
+                      </span>
+                    </div>
+                    <span className="text-xs font-bold text-[#1B3B6B] dark:text-blue-400 shrink-0 tabular-nums">
+                      {formatDuration(r.segundos)}
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom Grid: Upcoming Events + Recent Prayer Requests */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {/* Próximos Eventos */}
+        <section className="rounded-3xl bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/10 p-5 sm:p-6 shadow-sm">
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-2">
+              <Calendar size={18} className="text-[#1B3B6B] dark:text-blue-400" />
+              <h2 className="font-heading text-base font-bold text-slate-900 dark:text-white">
+                Próximos Eventos
+              </h2>
+            </div>
+            <Link
+              to="/eventos"
+              className="text-xs font-semibold text-[#1B3B6B] dark:text-blue-400 hover:underline"
+            >
+              Ver agenda
+            </Link>
+          </div>
+
+          {upcomingEvents.length === 0 ? (
+            <p className="text-sm text-slate-500 dark:text-slate-400 py-6 text-center">
+              Nenhum evento agendado no momento.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {upcomingEvents.map((ev) => {
+                const d = new Date(ev.data_hora);
+                const isInscribed = inscribedIds.includes(ev.id);
+                return (
+                  <button
+                    key={ev.id}
+                    onClick={() => setSelectedEvent(ev)}
+                    className="w-full text-left flex items-center gap-3.5 p-3 rounded-2xl bg-slate-50 dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
+                  >
+                    <div className="w-12 h-12 rounded-xl bg-[#1B3B6B]/10 dark:bg-blue-500/15 text-[#1B3B6B] dark:text-blue-300 flex flex-col items-center justify-center shrink-0">
+                      <span className="text-[10px] font-bold uppercase leading-none">
+                        {d.toLocaleDateString("pt-BR", { month: "short" }).replace(".", "")}
+                      </span>
+                      <span className="text-base font-extrabold leading-tight">{d.getDate()}</span>
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <h4 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                          {ev.titulo}
+                        </h4>
+                        {isInscribed && (
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 shrink-0">
+                            Inscrito
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2 mt-0.5 truncate">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock size={11} />
+                          {d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
+                        </span>
+                        <span>·</span>
+                        <span className="inline-flex items-center gap-1 truncate">
+                          <MapPin size={11} /> {ev.endereco}
+                        </span>
+                      </p>
+                    </div>
+                    <ChevronRight size={16} className="text-slate-400 shrink-0" />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Pedidos de Oração Recentes */}
+        <section className="rounded-3xl bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/10 p-5 sm:p-6 shadow-sm">
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-2">
+              <HeartHandshake size={18} className="text-indigo-500" />
+              <h2 className="font-heading text-base font-bold text-slate-900 dark:text-white">
+                Pedidos de Oração
+              </h2>
+            </div>
+            <Link
+              to="/oracao"
+              className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+            >
+              Orar / Pedir
+            </Link>
+          </div>
+
+          {recentPrayers.length === 0 ? (
+            <div className="text-center py-6">
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                Nenhum pedido compartilhado ainda.
+              </p>
+              <Link
+                to="/oracao"
+                className="inline-block mt-2 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+              >
+                Compartilhar primeiro pedido
+              </Link>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {recentPrayers.map((p) => (
+                <Link
+                  key={p.id}
+                  to="/oracao"
+                  className="block p-3.5 rounded-2xl bg-slate-50 dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
+                >
+                  <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    {p.profile?.nome || "Membro"}
+                  </p>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2 mt-1 leading-relaxed">
+                    “{p.texto}”
+                  </p>
+                </Link>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Modal Rápido de Inscrição em Evento */}
+      <AnimatePresence>
+        {selectedEvent && (
+          <div
+            className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+            onClick={() => setSelectedEvent(null)}
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 30 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 30 }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white dark:bg-[#111827] w-full max-w-md rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl border border-slate-200/80 dark:border-white/10 space-y-5"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <span className="inline-block text-[11px] font-semibold uppercase tracking-wide px-2.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-500/15 text-[#1B3B6B] dark:text-blue-300">
+                    {selectedEvent.tipo === "pago"
+                      ? `R$ ${Number(selectedEvent.preco || 0).toFixed(2)}`
+                      : selectedEvent.tipo}
+                  </span>
+                  <h3 className="font-heading text-xl font-bold text-slate-900 dark:text-white mt-2">
+                    {selectedEvent.titulo}
+                  </h3>
+                </div>
+                <button
+                  onClick={() => setSelectedEvent(null)}
+                  className="p-2 rounded-full bg-slate-100 dark:bg-white/10 text-slate-500 dark:text-slate-300"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {selectedEvent.descricao && (
+                <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {selectedEvent.descricao}
+                </p>
+              )}
+
+              <div className="space-y-2 text-xs text-slate-500 dark:text-slate-400">
+                <p className="flex items-center gap-2">
+                  <Clock size={14} />
+                  {new Date(selectedEvent.data_hora).toLocaleString("pt-BR", {
+                    dateStyle: "long",
+                    timeStyle: "short",
+                  })}
+                </p>
+                <p className="flex items-center gap-2">
+                  <MapPin size={14} /> {selectedEvent.endereco}
                 </p>
               </div>
 
-              <div className="flex items-center justify-between mt-10 px-4 pb-4">
-                <button className="flex flex-col items-center gap-1 text-white/90 active:scale-90 transition-transform">
-                  <div className="p-2"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg></div>
-                </button>
-                <div className="flex-1" />
-                <button onClick={shareVerse} className="flex flex-col items-center gap-1 text-white/90 active:scale-90 transition-transform">
-                  <div className="p-2"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path><polyline points="16 6 12 2 8 6"></polyline><line x1="12" y1="2" x2="12" y2="15"></line></svg></div>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {user?.last_bible_reading && (() => {
-            const br = user.last_bible_reading as { bookId?: string; book?: string; chapter?: number };
-            const bookName = br.bookId ? (BIBLE_BOOKS.find(b => b.id === br.bookId)?.nome ?? br.book ?? "") : (br.book ?? "");
-            if (!bookName) return null;
-            return (
-              <Link to="/biblia-leitura" className="w-full bg-[#1A1A1A] p-4 rounded-[12px] flex items-center justify-between group active:bg-[#222]">
-                <div className="flex flex-col">
-                  <span className="text-white/60 text-[11px] font-medium tracking-wide flex items-center gap-1"><BookOpen size={10} /> Leitura Contínua</span>
-                  <h4 className="font-bold text-white text-base mt-1">{bookName} {br.chapter ?? 1}</h4>
-                  <span className="text-white/40 text-[11px] mt-1 flex items-center gap-1"><div className="w-2 h-2 fill-current">▶</div> Retomar</span>
-                </div>
-                <div className="w-14 h-14 bg-gray-800 rounded-[8px] flex items-center justify-center overflow-hidden">
-                   <BookOpen size={24} className="text-white/20" />
-                </div>
-              </Link>
-            );
-          })()}
-
-          {/* Agenda section - YouVersion layout */}
-          <div className="space-y-4">
-            {upcomingEvents.map((event, i) => {
-              const date = new Date(event.data_hora);
-              const isInscribed = inscribedIds.includes(event.id);
-              return (
-                <div key={event.id} onClick={() => setSelectedEvent(event)} className="w-full bg-[#1A1A1A] p-4 rounded-[12px] flex items-center justify-between cursor-pointer active:bg-[#222]">
-                  <div className="flex flex-col pr-4">
-                    <div className="flex items-center gap-1.5">
-                      <span className="w-3.5 h-4 bg-gray-500/20 text-gray-400 rounded-sm flex items-center justify-center text-[9px]">💧</span>
-                      <span className="text-white/60 text-[11px] font-medium tracking-wide">Agenda | {date.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }).replace('.','')}</span>
+              {selectedEvent.tipo === "pago" && selectedEvent.pix_key && (
+                <div className="p-4 rounded-2xl bg-slate-900 text-white flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <QrCode size={20} className="text-blue-400 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-[11px] text-slate-400">Chave Pix</p>
+                      <p className="text-sm font-semibold truncate">{selectedEvent.pix_key}</p>
                     </div>
-                    <h4 className="font-bold text-white text-base mt-1 line-clamp-1">{event.titulo}</h4>
-                    <span className="text-white/40 text-[11px] mt-1 flex items-center gap-1"><div className="text-[8px]">▶</div> {event.endereco}</span>
                   </div>
-                  <div className="w-14 h-14 bg-[#232323] rounded-[8px] flex-shrink-0 flex items-center justify-center overflow-hidden">
-                    {event.imagem_url ? (
-                      <img src={event.imagem_url} className="w-full h-full object-cover" />
-                    ) : (
-                      <Calendar size={20} className="text-white/30" />
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Modal Inscrição */}
-      <AnimatePresence>
-        {selectedEvent && (
-          <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-md flex items-end">
-            <motion.div 
-               initial={{ y: "100%" }}
-               animate={{ y: 0 }}
-               exit={{ y: "100%" }}
-               transition={{ type: "spring", damping: 25, stiffness: 200 }}
-               className="bg-white dark:bg-slate-900 w-full rounded-t-[4rem] p-10 space-y-8 shadow-2xl relative overflow-hidden"
-            >
-              <div className="absolute top-0 left-1/2 -translate-x-1/2 w-12 h-1.5 bg-gray-100 dark:bg-slate-800 rounded-full mt-4" />
-              
-              <div className="flex justify-between items-start pt-2 mb-6">
-                <div className="space-y-1">
-                   <div className="flex items-center gap-2">
-                      <span className="text-[10px] font-black uppercase text-[#1B3B6B] dark:text-blue-400 bg-[#1B3B6B]/5 dark:bg-blue-400/10 px-3 py-1 rounded-full tracking-widest">{selectedEvent.tipo}</span>
-                      {selectedEvent.tipo === 'pago' && <span className="text-[10px] font-black uppercase text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-400/10 px-3 py-1 rounded-full tracking-widest">R$ {selectedEvent.preco}</span>}
-                   </div>
-                   <h3 className="text-2xl font-black text-gray-900 dark:text-white uppercase italic tracking-tighter leading-tight mt-2">{selectedEvent.titulo}</h3>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button 
+                  <button
                     onClick={() => {
-                      const url = `${window.location.origin}/?evento=${selectedEvent.id}`;
-                      if (navigator.share) {
-                        navigator.share({ title: selectedEvent.titulo, url });
-                      } else {
-                        navigator.clipboard.writeText(url);
-                        showToast("Link copiado!");
-                      }
-                    }} 
-                    className="glass-panel dark:bg-slate-800 p-3 rounded-full text-[#1B3B6B] dark:text-white transition-soft"
+                      navigator.clipboard.writeText(selectedEvent.pix_key || "");
+                      showToast("Chave Pix copiada!", "info");
+                    }}
+                    className="p-2 rounded-lg bg-white/10 hover:bg-white/20 shrink-0"
                   >
-                    <Share2 size={20} />
-                  </button>
-                  <button onClick={() => setSelectedEvent(null)} className="glass-panel dark:bg-slate-800 p-3 rounded-full text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-white transition-soft">
-                    <X size={20} />
+                    <Copy size={15} />
                   </button>
                 </div>
-              </div>
-              
-              <div className="space-y-6">
-                <p className="text-sm text-gray-500 dark:text-gray-400 font-medium leading-relaxed italic">"{selectedEvent.descricao}"</p>
-                
-                {selectedEvent.tipo === 'pago' && selectedEvent.pix_key && (
-                  <div className="bg-black dark:bg-slate-800 p-6 rounded-[2.5rem] flex items-center gap-5 shadow-xl shadow-black/10 border border-white/10 group">
-                    <div className="w-12 h-12 bg-white/10 rounded-2xl flex items-center justify-center text-white backdrop-blur-md transition-soft group-hover:scale-110">
-                       <QrCode size={24} />
-                    </div>
-                    <div className="flex-1">
-                      <p className="text-[9px] font-black text-gray-400 uppercase tracking-widest">Chave Pix</p>
-                      <p className="text-sm font-black text-white select-all mt-0.5">{selectedEvent.pix_key}</p>
-                    </div>
+              )}
+
+              {selectedEvent.tipo === "cota" && selectedEvent.cota_desc && (
+                <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 flex items-start gap-3">
+                  <AlertCircle size={18} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+                      O que levar
+                    </p>
+                    <p className="text-xs text-amber-700 dark:text-amber-200 mt-0.5">
+                      {selectedEvent.cota_desc}
+                    </p>
                   </div>
-                )}
-                
-                {selectedEvent.tipo === 'cota' && selectedEvent.cota_desc && (
-                  <div className="bg-amber-50 dark:bg-amber-900/20 p-6 rounded-[2.5rem] border-2 border-amber-100 dark:border-amber-900/50 flex items-center gap-5">
-                    <div className="w-12 h-12 bg-white dark:bg-amber-900/50 rounded-2xl flex items-center justify-center text-amber-600 dark:text-amber-400 shadow-sm">
-                       <AlertCircle size={24} />
-                    </div>
-                    <div className="flex-1">
-                       <p className="text-[9px] font-black text-amber-500 dark:text-amber-400 uppercase tracking-widest">O que trazer?</p>
-                       <p className="text-xs font-black text-amber-900 dark:text-amber-100 italic tracking-tight leading-tight mt-1">"{selectedEvent.cota_desc}"</p>
-                    </div>
-                  </div>
-                )}
-              </div>
+                </div>
+              )}
 
               {inscribedIds.includes(selectedEvent.id) ? (
-                <div className="w-full bg-green-50 text-green-600 py-7 rounded-[2.5rem] flex items-center justify-center gap-2 border border-green-100 font-black uppercase tracking-[0.1em] text-xs">
-                  <CheckCircle size={18} /> Presença Confirmada
+                <div className="w-full py-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold text-sm flex items-center justify-center gap-2">
+                  <CheckCircle2 size={18} /> Presença confirmada
                 </div>
               ) : (
-                <button 
-                  onClick={handleInscribe} 
-                  disabled={subscribing} 
-                  className="w-full bg-[#1B3B6B] text-white py-7 rounded-[2.5rem] font-black shadow-premium shadow-indigo-600/20 uppercase italic tracking-[0.1em] active:scale-95 transition-soft disabled:opacity-50"
+                <button
+                  onClick={handleInscribe}
+                  disabled={subscribing}
+                  className="w-full py-3.5 rounded-xl bg-[#1B3B6B] hover:bg-[#152f57] text-white font-semibold text-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
                 >
-                  {subscribing ? <Loader2 className="animate-spin mx-auto" /> : "Garantir minha vaga"}
+                  {subscribing ? <Loader2 size={18} className="animate-spin" /> : "Confirmar Inscrição"}
                 </button>
               )}
             </motion.div>

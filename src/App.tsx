@@ -1,32 +1,32 @@
-import React, { useEffect, useRef } from "react";
-import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import {
+  BrowserRouter as Router,
+  Routes,
+  Route,
+  Navigate,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { Home } from "./components/Home";
 import BibleReader from "./components/BibleReader";
 import { Ranking } from "./components/Ranking";
+import { PrayerWall } from "./components/PrayerWall";
 import Events from "./components/Events";
 import { Profile } from "./components/Profile";
 import { Login } from "./components/Login";
-import { CellManagement } from "./components/CellManagement";
+import { Onboarding } from "./components/Onboarding";
+import { ManagementHub } from "./components/ManagementHub";
+import { ReportFill } from "./components/ReportFill";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { DarkModeProvider } from "./context/DarkModeContext";
-import { Onboarding } from "./components/Onboarding";
-import { Library } from "./components/Library";
-import { PDFViewer } from "./components/PDFViewer";
-import { Reports } from "./components/Reports";
-import { AdminReports } from "./components/AdminReports";
-import { ReportFill } from "./components/ReportFill";
-import { WhatsAppRequired } from "./components/WhatsAppRequired";
-import { UserManagement } from "./components/UserManagement";
-import { Analytics } from "./components/Analytics";
 import { supabase } from "./lib/supabase";
 
-// ── Tela de loading global ──────────────────────────────────────
 function LoadingScreen() {
   return (
-    <div className="min-h-screen bg-white dark:bg-slate-900 flex flex-col items-center justify-center gap-4 transition-colors">
-      <img src="/logo.png" alt="Kefel" className="w-24 h-24 object-contain animate-pulse" />
-      <p className="text-gray-400 dark:text-gray-500 text-sm font-medium">Carregando...</p>
+    <div className="min-h-dvh bg-slate-50 dark:bg-[#090D16] flex flex-col items-center justify-center gap-4">
+      <img src="/logo.png" alt="Kefel" className="w-20 h-20 object-contain animate-pulse" />
+      <p className="text-slate-400 text-sm font-medium">Carregando...</p>
     </div>
   );
 }
@@ -35,21 +35,22 @@ function AppRoutes() {
   const { user, loading } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const [skippedOnboarding, setSkippedOnboarding] = useState(false);
 
   useEffect(() => {
-    if (user && (location.pathname === '/' || location.pathname === '/login')) {
-      const redirect = sessionStorage.getItem('redirectAfterLogin');
+    if (user && (location.pathname === "/" || location.pathname === "/login")) {
+      const redirect = sessionStorage.getItem("redirectAfterLogin");
       if (redirect) {
-        sessionStorage.removeItem('redirectAfterLogin');
-        navigate(redirect);
+        sessionStorage.removeItem("redirectAfterLogin");
+        navigate(redirect, { replace: true });
       }
     }
   }, [user, location.pathname, navigate]);
 
   if (loading) return <LoadingScreen />;
 
-  // Rotas Públicas (acessíveis sem login)
-  if (location.pathname.startsWith('/relatorio/')) {
+  // Rota pública de preenchimento rápido de relatório
+  if (location.pathname.startsWith("/relatorio/")) {
     return (
       <Routes>
         <Route path="/relatorio/:tipo" element={<ReportFill />} />
@@ -58,50 +59,47 @@ function AppRoutes() {
   }
 
   if (!user) {
-    if (location.pathname !== '/login' && location.pathname !== '/') {
-      sessionStorage.setItem('redirectAfterLogin', location.pathname + location.search);
+    if (location.pathname !== "/login" && location.pathname !== "/") {
+      sessionStorage.setItem("redirectAfterLogin", location.pathname + location.search);
     }
     return (
       <Routes>
         <Route path="/login" element={<Login />} />
-        <Route path="*" element={<Navigate to="/login" />} />
+        <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
     );
   }
 
-  // Se o usuário não tiver WhatsApp, forçamos o registro (Blindagem de Conta)
-  if (user && !user.telefone && user.role !== 'master') {
-    return <WhatsAppRequired />;
-  }
-
-  // Se o usuário não tiver uma célula, forçamos o Onboarding
-  if (!user.celula_id && user.role !== 'master') {
-    return <Onboarding />;
+  // Se o membro ainda não escolheu célula, mostra Onboarding (com opção de escolher depois)
+  if (!user.celula_id && user.role !== "master" && !skippedOnboarding) {
+    return <Onboarding onSkip={() => setSkippedOnboarding(true)} />;
   }
 
   return (
     <Routes>
       <Route element={<Layout />}>
         <Route path="/" element={<Home />} />
-        <Route path="/biblia" element={<Library />} />
-        <Route path="/biblia-leitura" element={<BibleReader />} />
-        <Route path="/livro/:id" element={<PDFViewer />} />
+        <Route path="/biblia" element={<BibleReader />} />
+        <Route path="/biblia-leitura" element={<Navigate to="/biblia" replace />} />
         <Route path="/ranking" element={<Ranking />} />
+        <Route path="/oracao" element={<PrayerWall />} />
         <Route path="/eventos" element={<Events />} />
         <Route path="/perfil" element={<Profile />} />
         <Route path="/perfil/:id" element={<Profile />} />
-        <Route path="/celulas" element={<CellManagement />} />
-        <Route path="/relatorios" element={<Reports />} />
-        <Route path="/admin-relatorios" element={<AdminReports />} />
-        <Route path="/admin-analise" element={<Analytics />} />
-        <Route path="/usuarios" element={<UserManagement />} />
-        <Route path="*" element={<Navigate to="/" />} />
+        <Route path="/gestao" element={<ManagementHub />} />
+
+        {/* Redirecionamento de rotas antigas para o Painel de Gestão unificado */}
+        <Route path="/relatorios" element={<Navigate to="/gestao?tab=relatorios" replace />} />
+        <Route path="/admin-relatorios" element={<Navigate to="/gestao?tab=relatorios" replace />} />
+        <Route path="/admin-analise" element={<Navigate to="/gestao?tab=analise" replace />} />
+        <Route path="/celulas" element={<Navigate to="/gestao?tab=celulas" replace />} />
+        <Route path="/usuarios" element={<Navigate to="/gestao?tab=usuarios" replace />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
   );
 }
 
-// ── Helper: enfileira callback no OneSignalDeferred (padrão v16) ─
 function pushToOneSignal(callback: (os: any) => void) {
   const win = window as any;
   win.OneSignalDeferred = win.OneSignalDeferred || [];
@@ -111,29 +109,23 @@ function pushToOneSignal(callback: (os: any) => void) {
 function OneSignalHandler() {
   const { user } = useAuth();
   const initDone = useRef(false);
-  const permissionRequested = useRef(false);
 
   useEffect(() => {
     if (initDone.current) return;
     initDone.current = true;
-
-    const appId = (import.meta as any).env.VITE_ONESIGNAL_APP_ID;
-    if (!appId) {
-      console.warn('[OneSignal] VITE_ONESIGNAL_APP_ID não definido.');
-      return;
-    }
+    const appId = import.meta.env.VITE_ONESIGNAL_APP_ID as string | undefined;
+    if (!appId) return;
 
     pushToOneSignal(async (os) => {
       try {
         await os.init({
           appId,
           allowLocalhostAsSecureOrigin: true,
-          serviceWorkerPath: '/OneSignalSDKWorker.js',
+          serviceWorkerPath: "/OneSignalSDKWorker.js",
           notifyButton: { enable: false },
         });
-        console.log('[OneSignal] Inicializado com sucesso ✅');
       } catch (e) {
-        console.warn('[OneSignal] Erro na inicialização:', e);
+        console.warn("[OneSignal] Erro na inicialização:", e);
       }
     });
   }, []);
@@ -141,55 +133,23 @@ function OneSignalHandler() {
   useEffect(() => {
     if (!user?.id) return;
 
-        pushToOneSignal(async (os) => {
-          try {
-            if (!os || !os.login) {
-              console.warn('[OneSignal] SDK não carregou corretamente ou está bloqueado.');
-              return;
-            }
-
-            await os.login(user.id);
-            console.log('[OneSignal] Usuário associado:', user.id);
-
-            if (os.User) {
-              os.User.addTag('role', user.role);
-              if (user.celula_id) os.User.addTag('celula_id', String(user.celula_id));
-            }
-
-            if (!permissionRequested.current && os.Notifications && os.Notifications.permission !== 'granted') {
-              permissionRequested.current = true;
-              setTimeout(async () => {
-                try {
-                  await os.Notifications.requestPermission();
-                } catch (pe) {
-                  console.warn('[OneSignal] Falha ao pedir permissão:', pe);
-                }
-              }, 4000);
-            }
-
-            // Salvar push subscription ID no banco
-            const savePushId = async () => {
-              try {
-                const pushId = os.User?.PushSubscription?.id;
-                if (pushId) {
-                  await supabase
-                    .from('kefel_profiles')
-                    .update({ push_token: pushId })
-                    .eq('id', user.id);
-                  console.log('[OneSignal] Token salvo:', pushId);
-                }
-              } catch (te) {
-                console.warn('[OneSignal] Erro ao salvar token:', te);
-              }
-            };
-
-            savePushId();
-            os.User?.PushSubscription?.addEventListener('change', savePushId);
-          } catch (e) {
-            console.warn('[OneSignal] Erro na sincronização:', e.message);
-          }
-        });
-  }, [user?.id, user?.role]);
+    pushToOneSignal(async (os) => {
+      try {
+        if (!os?.login) return;
+        await os.login(user.id);
+        if (os.User) {
+          os.User.addTag("role", user.role);
+          if (user.celula_id) os.User.addTag("celula_id", String(user.celula_id));
+        }
+        const pushId = os.User?.PushSubscription?.id;
+        if (pushId) {
+          await supabase.from("kefel_profiles").update({ push_token: pushId }).eq("id", user.id);
+        }
+      } catch (e: any) {
+        console.warn("[OneSignal] Erro na sincronização:", e?.message);
+      }
+    });
+  }, [user?.id, user?.role, user?.celula_id]);
 
   return null;
 }

@@ -1,41 +1,42 @@
-import { motion } from "motion/react";
-import { Home, Book, Trophy, Calendar, User, Users } from "lucide-react";
+import { Home, BookOpen, Trophy, HeartHandshake, Calendar } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { cn } from "@/lib/utils";
-import { useAuth } from "@/context/AuthContext";
+
+const NAV_ITEMS = [
+  { icon: Home, label: "Início", path: "/" },
+  { icon: BookOpen, label: "Bíblia", path: "/biblia" },
+  { icon: Trophy, label: "Ranking", path: "/ranking" },
+  { icon: HeartHandshake, label: "Oração", path: "/oracao" },
+  { icon: Calendar, label: "Eventos", path: "/eventos" },
+];
 
 export function BottomNav() {
   const location = useLocation();
-  const { user } = useAuth();
-
-  const navItems = [
-    { icon: Home, label: "Início", path: "/" },
-    { icon: Book, label: "Bíblia", path: "/biblia" },
-    { icon: Trophy, label: "Ranking", path: "/ranking" },
-    { icon: Calendar, label: "Eventos", path: "/eventos" },
-    { icon: User, label: "Você", path: "/perfil" },
-  ];
 
   return (
-    <nav className="fixed bottom-0 w-full max-w-[430px] mx-auto left-0 right-0 bg-white dark:bg-[#121212] border-t border-gray-100 dark:border-white/10 z-[1000] pb-safe shadow-[0_-1px_10px_rgba(0,0,0,0.05)]">
-      <div className="flex justify-around items-end px-2 pt-2 pb-1">
-        {navItems.map((item) => {
-          const isActive = location.pathname === item.path || (location.pathname.startsWith(item.path) && item.path !== "/");
+    <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-50 bg-white/95 dark:bg-[#0F1523]/95 backdrop-blur-md border-t border-slate-200/80 dark:border-white/10 pb-safe">
+      <div className="max-w-2xl mx-auto grid grid-cols-5 h-16 px-1">
+        {NAV_ITEMS.map((item) => {
+          const isActive =
+            item.path === "/"
+              ? location.pathname === "/"
+              : location.pathname.startsWith(item.path);
           return (
             <Link
               key={item.path}
               to={item.path}
               className={cn(
-                "flex flex-col items-center justify-center w-full h-full relative z-10",
-                isActive ? "text-gray-900 dark:text-white" : "text-gray-400 dark:text-[#a1a1aa]"
+                "flex flex-col items-center justify-center gap-1 transition-colors relative",
+                isActive
+                  ? "text-[#1B3B6B] dark:text-blue-400"
+                  : "text-slate-400 dark:text-slate-500 hover:text-slate-600 dark:hover:text-slate-300"
               )}
             >
-              <item.icon 
-                className="w-[22px] h-[22px]" 
-                strokeWidth={isActive ? 2.5 : 2}
-                fill={isActive && item.label !== 'Você' ? 'currentColor' : 'none'}
-              />
-              <span className="text-[10px] mt-1 font-semibold">
+              {isActive && (
+                <span className="absolute top-0 w-8 h-0.5 rounded-full bg-[#1B3B6B] dark:bg-blue-400" />
+              )}
+              <item.icon className="w-5 h-5" strokeWidth={isActive ? 2.4 : 1.9} />
+              <span className={cn("text-[10px]", isActive ? "font-bold" : "font-medium")}>
                 {item.label}
               </span>
             </Link>

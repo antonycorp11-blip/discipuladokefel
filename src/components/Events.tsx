@@ -1,40 +1,48 @@
-import React, { useState, useEffect } from "react";
-import { 
-  Plus, Calendar, MapPin, Clock, 
-  X, Camera, Loader2, Image as ImageIcon, Trash2, Tag, QrCode, AlertCircle, Users, User, ChevronRight, ArrowRight, CheckCircle, Share2
+import React, { useState, useEffect, useCallback } from "react";
+import { useSearchParams } from "react-router-dom";
+import {
+  Plus,
+  Calendar,
+  MapPin,
+  Clock,
+  X,
+  Camera,
+  Loader2,
+  Image as ImageIcon,
+  Trash2,
+  QrCode,
+  AlertCircle,
+  Users,
+  CheckCircle2,
+  Share2,
+  Pencil,
+  Copy,
 } from "lucide-react";
-import { supabase } from "@/lib/supabase";
+import { supabase, type KefelEvento } from "@/lib/supabase";
 import { useAuth } from "@/context/AuthContext";
-import { sendPushNotification } from "@/lib/onesignal";
-import { motion, AnimatePresence } from "motion/react";
 
-interface Evento {
-  id: string;
-  titulo: string;
-  descricao: string;
-  data_hora: string;
-  preco: number;
-  endereco: string;
-  imagem_url: string;
-  tipo: "gratuito" | "pago" | "cota";
-  banner_pos_y?: number;
-  pix_key?: string;
-  cota_desc?: string;
-  criado_por: string;
-  kefel_eventos_inscritos?: any[];
-}
+type EventTab = "proximos" | "inscritos" | "passados";
 
 export default function Events() {
   const { user, showToast } = useAuth();
-  const [eventos, setEventos] = useState<Evento[]>([]);
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const [eventos, setEventos] = useState<KefelEvento[]>([]);
+  const [celulasRepo, setCelulasRepo] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [showForm, setShowForm] = useState(false);
+  const [activeTab, setActiveTab] = useState<EventTab>("proximos");
+  const [busyEventId, setBusyEventId] = useState<string | null>(null);
+
+  // Modal de inscritos (Líder / Master)
   const [showInscriptions, setShowInscriptions] = useState<string | null>(null);
   const [inscribedUsers, setInscribedUsers] = useState<any[]>([]);
   const [loadingInsc, setLoadingInsc] = useState(false);
+  const [reportTab, setReportTab] = useState<"participants" | "ranking">("participants");
+
+  // Modal Criar/Editar Evento
+  const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
-  
-  // Form states
+  const [editId, setEditId] = useState<string | null>(null);
   const [titulo, setTitulo] = useState("");
   const [descricao, setDescricao] = useState("");
   const [data, setData] = useState("");
@@ -48,134 +56,202 @@ export default function Events() {
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [imageUrl, setImageUrl] = useState("");
   const [bannerPosY, setBannerPosY] = useState(50);
-  const [editId, setEditId] = useState<string | null>(null);
-  const [reportTab, setReportTab] = useState<'participants' | 'ranking'>('participants');
 
-  const [celulasRepo, setCelulasRepo] = useState<any[]>([]);
+  const isLeaderOrMaster = user?.role === "master" || user?.role === "lider";
 
-  const handleExportToWhatsApp = () => {
-    if (inscribedUsers.length === 0) {
-      showToast("Ninguém inscrito ainda.");
-      return;
-    }
-    
-    const event = eventos.find(e => e.id === showInscriptions);
-    if (!event) return;
-    
-    let text = `📝 *RELATÓRIO DE INSCRIÇÕES*\n`;
-    text += `🏆 *Evento:* ${event.titulo}\n`;
-    text += `👥 *Total:* ${inscribedUsers.length} inscritos\n`;
-    text += `────────────────────\n\n`;
-    
-    // Group by cell
-    const celIds = Array.from(new Set(inscribedUsers.map(i => i.kefel_profiles?.celula_id || 'sem-celula')));
-    
-    celIds.forEach(celId => {
-      const celName = celulasRepo.find(c => c.id === celId)?.nome || "Membros sem Célula / Visitantes";
-      const membersInCel = inscribedUsers.filter(i => (i.kefel_profiles?.celula_id || 'sem-celula') === celId);
-      
-      if (membersInCel.length > 0) {
-        text += `🟢 *${celName.toUpperCase()}* (${membersInCel.length})\n`;
-        membersInCel.forEach((insc, idx) => {
-          const prof = insc.kefel_profiles;
-          const nome = prof?.nome || "Membro";
-          text += `  ${idx + 1}. ${nome}\n`;
-        });
-        text += `\n`;
-      }
-    });
-    
-    text += `────────────────────\n`;
-    text += `*Gerado pelo App Kefel Discipulado*`;
-    
-    // Open Whatsapp API
-    const encoded = encodeURIComponent(text);
-    window.open(`https://api.whatsapp.com/send?text=${encoded}`, '_blank');
-  };
+  const fetchEvents = useCallback(async () => {
+    setLoading(true);
+    const [evRes, celRes] = await Promise.all([
+      supabase
+        .from("kefel_eventos")
+        .select("*, kefel_eventos_inscritos(id, user_id)")
+        .order("data_hora", { ascending: true }),
+      supabase.from("kefel_celulas").select("id, nome, imagem_url"),
+    ]);
+
+    if (!evRes.error) setEventos((evRes.data || []) as KefelEvento[]);
+    if (!celRes.error) setCelulasRepo(celRes.data || []);
+    setLoading(false);
+  }, []);
 
   useEffect(() => {
     fetchEvents();
-    fetchCellsRepo();
-  }, []);
+  }, [fetchEvents]);
 
-  async function fetchCellsRepo() {
-     const { data } = await supabase.from("kefel_celulas").select("id, nome, imagem_url");
-     setCelulasRepo(data || []);
-  }
+  // Suporta deep-link /eventos?id=...
+  useEffect(() => {
+    const id = searchParams.get("id") || searchParams.get("evento");
+    if (id && eventos.length > 0) {
+      const el = document.getElementById(`event-${id}`);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        setSearchParams({}, { replace: true });
+      }
+    }
+  }, [searchParams, eventos, setSearchParams]);
 
-  async function fetchEvents() {
-    setLoading(true);
-    const { data: eventsData, error } = await supabase.from("kefel_eventos").select("*, kefel_eventos_inscritos(id, user_id)").order("data_hora", { ascending: true });
-    if (!error) setEventos((eventsData || []) as Evento[]);
-    setLoading(false);
-  }
-
+  // Busca inscritos em 1 única query .in() (sem N+1!)
   async function fetchInscriptions(eventId: string) {
     setLoadingInsc(true);
     try {
-       const { data, error } = await supabase
-         .from("kefel_eventos_inscritos")
-         .select(`
-            id,
-            confirmado_em,
-            user_id
-         `)
-         .eq("evento_id", eventId);
-       
-       if (error) throw error;
-       
-       if (data && (data as any[]).length > 0) {
-          // Manual join to bypass potential FK/RLS relationship mapping issues
-          const userIds = (data as any[]).map(i => i.user_id).filter(id => id);
-          
-          let profilesDict: Record<string, any> = {};
-          
-          if (userIds.length > 0) {
-            // Fetch individually using Promise.all and .eq to avoid .in() or .filter() minification bugs in production
-            const fetchPromises = userIds.map(uid => 
-              supabase.from("kefel_profiles").select("id, nome, avatar_url, celula_id").eq("id", uid).single()
-            );
-            
-            const results = await Promise.all(fetchPromises);
-            
-            results.forEach(res => {
-               if (res.data) {
-                 profilesDict[(res.data as any).id] = res.data;
-               }
-            });
-          }
-          
-          const combined = (data as any[]).map(insc => ({
-             ...insc,
-             kefel_profiles: profilesDict[insc.user_id] || null
-          }));
-          
-          setInscribedUsers(combined);
-       } else {
-          setInscribedUsers([]);
-       }
+      const { data: rows, error } = await supabase
+        .from("kefel_eventos_inscritos")
+        .select("id, confirmado_em, created_at, user_id")
+        .eq("evento_id", eventId);
+
+      if (error) throw error;
+      const list = (rows || []) as any[];
+      const userIds = Array.from(new Set(list.map((i) => i.user_id).filter(Boolean)));
+
+      let profilesMap: Record<string, any> = {};
+      if (userIds.length > 0) {
+        const { data: profs } = await supabase
+          .from("kefel_profiles")
+          .select("id, nome, avatar_url, celula_id")
+          .in("id", userIds);
+
+        (profs || []).forEach((p: any) => {
+          profilesMap[p.id] = p;
+        });
+      }
+
+      setInscribedUsers(
+        list.map((insc) => ({
+          ...insc,
+          kefel_profiles: profilesMap[insc.user_id] || null,
+        }))
+      );
     } catch (err) {
-       console.error("Erro fetch inscritos:", err);
+      console.error("Erro ao buscar inscritos:", err);
+      showToast("Erro ao carregar inscritos.", "error");
     } finally {
-       setLoadingInsc(false);
+      setLoadingInsc(false);
     }
   }
+
+  const handleToggleInscription = async (event: KefelEvento, isInscribed: boolean) => {
+    if (!user || busyEventId) return;
+    setBusyEventId(event.id);
+    try {
+      if (isInscribed) {
+        if (!window.confirm(`Deseja cancelar sua inscrição em "${event.titulo}"?`)) {
+          setBusyEventId(null);
+          return;
+        }
+        const { error } = await supabase
+          .from("kefel_eventos_inscritos")
+          .delete()
+          .eq("evento_id", event.id)
+          .eq("user_id", user.id);
+        if (error) throw error;
+        showToast("Inscrição cancelada.", "info");
+      } else {
+        const { error } = await supabase
+          .from("kefel_eventos_inscritos")
+          .insert({ evento_id: event.id, user_id: user.id });
+        if (error) throw error;
+        showToast("Presença confirmada!");
+      }
+      await fetchEvents();
+    } catch (err: any) {
+      showToast("Erro ao atualizar inscrição: " + (err?.message || ""), "error");
+    } finally {
+      setBusyEventId(null);
+    }
+  };
+
+  const handleShareEvent = (event: KefelEvento) => {
+    const d = new Date(event.data_hora);
+    const dataFormatada = d.toLocaleDateString("pt-BR");
+    const horaFormatada = d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    const valorStr =
+      event.tipo === "pago" && event.preco > 0
+        ? `Valor: R$ ${Number(event.preco).toFixed(2)}`
+        : event.tipo === "cota"
+        ? `Cota: ${event.cota_desc || "Ver detalhes no app"}`
+        : "GRATUITO";
+    const url = `${window.location.origin}/eventos?id=${event.id}`;
+    const shareText = `*${event.titulo}*\n\nData: ${dataFormatada}\nHorário: ${horaFormatada}\nLocal: ${event.endereco}\n${valorStr}\n\nConfirme sua presença pelo app Kefel:`;
+
+    if (navigator.share) {
+      navigator.share({ title: event.titulo, text: shareText, url }).catch(() => {});
+    } else {
+      navigator.clipboard.writeText(`${shareText}\n${url}`);
+      showToast("Convite copiado para compartilhar!", "info");
+    }
+  };
+
+  const handleExportToWhatsApp = () => {
+    if (inscribedUsers.length === 0) {
+      showToast("Ninguém inscrito ainda.", "info");
+      return;
+    }
+    const event = eventos.find((e) => e.id === showInscriptions);
+    if (!event) return;
+
+    let text = `*RELATÓRIO DE INSCRIÇÕES*\n*Evento:* ${event.titulo}\n*Total:* ${inscribedUsers.length} inscritos\n────────────────────\n\n`;
+    const celIds = Array.from(new Set(inscribedUsers.map((i) => i.kefel_profiles?.celula_id || "sem-celula")));
+
+    celIds.forEach((celId) => {
+      const celName = celulasRepo.find((c) => c.id === celId)?.nome || "Sem Célula / Visitantes";
+      const members = inscribedUsers.filter((i) => (i.kefel_profiles?.celula_id || "sem-celula") === celId);
+      text += `*${celName}* (${members.length})\n`;
+      members.forEach((insc, idx) => {
+        text += `  ${idx + 1}. ${insc.kefel_profiles?.nome || "Membro"}\n`;
+      });
+      text += `\n`;
+    });
+
+    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, "_blank");
+  };
 
   const handleDelete = async (id: string) => {
     if (!window.confirm("Deseja realmente excluir este evento?")) return;
     const { error } = await supabase.from("kefel_eventos").delete().eq("id", id);
-    if (!error) fetchEvents();
-  };
-
-  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setImageFile(file);
-      setImagePreview(URL.createObjectURL(file));
+    if (!error) {
+      showToast("Evento excluído.");
+      fetchEvents();
+    } else {
+      showToast("Erro ao excluir evento.", "error");
     }
   };
 
-  async function handleSubmit(e: React.FormEvent) {
+  const resetForm = () => {
+    setTitulo("");
+    setDescricao("");
+    setData("");
+    setHora("");
+    setEndereco("");
+    setPreco(0);
+    setTipo("gratuito");
+    setPixKey("");
+    setCotaDesc("");
+    setImageFile(null);
+    setImagePreview(null);
+    setImageUrl("");
+    setBannerPosY(50);
+    setEditId(null);
+  };
+
+  const handleEdit = (event: KefelEvento) => {
+    const d = new Date(event.data_hora);
+    const localDate = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
+    setEditId(event.id);
+    setTitulo(event.titulo);
+    setDescricao(event.descricao || "");
+    setData(localDate.toISOString().slice(0, 10));
+    setHora(localDate.toISOString().slice(11, 16));
+    setEndereco(event.endereco);
+    setPreco(event.preco || 0);
+    setTipo(event.tipo);
+    setPixKey(event.pix_key || "");
+    setCotaDesc(event.cota_desc || "");
+    setImageUrl(event.imagem_url || "");
+    setBannerPosY(event.banner_pos_y || 50);
+    setShowForm(true);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
     setSaving(true);
@@ -183,499 +259,668 @@ export default function Events() {
     try {
       let finalImageUrl = imageUrl;
       if (imageFile) {
-        const fileExt = imageFile.name.split('.').pop();
-        const fileName = `${Date.now()}.${fileExt}`;
-        const { data: upData, error: upErr } = await supabase.storage.from("kefel-eventos").upload(fileName, imageFile);
+        const ext = imageFile.name.split(".").pop();
+        const fileName = `event_${Date.now()}.${ext}`;
+        const { data: upData, error: upErr } = await supabase.storage
+          .from("kefel-eventos")
+          .upload(fileName, imageFile, { upsert: true });
         if (upErr) throw upErr;
-        
         const { data: urlData } = supabase.storage.from("kefel-eventos").getPublicUrl(upData.path);
         finalImageUrl = urlData.publicUrl;
       }
 
-      const eventData = {
-        titulo,
-        descricao,
+      const payload = {
+        titulo: titulo.trim(),
+        descricao: descricao.trim(),
         data_hora: new Date(`${data}T${hora}`).toISOString(),
-        endereco,
-        preco: tipo === 'pago' ? preco : 0,
+        endereco: endereco.trim(),
+        preco: tipo === "pago" ? Number(preco) || 0 : 0,
         tipo,
-        pix_key: tipo === 'pago' ? pixKey : null,
-        cota_desc: tipo === 'cota' ? cotaDesc : null,
-        imagem_url: finalImageUrl,
+        pix_key: tipo === "pago" ? pixKey.trim() || null : null,
+        cota_desc: tipo === "cota" ? cotaDesc.trim() || null : null,
+        imagem_url: finalImageUrl || null,
         banner_pos_y: bannerPosY,
-        criado_por: user.id
+        criado_por: user.id,
       };
 
       if (editId) {
-        const { error } = await supabase.from("kefel_eventos").update(eventData).eq("id", editId);
+        const { error } = await supabase.from("kefel_eventos").update(payload).eq("id", editId);
         if (error) throw error;
+        showToast("Evento atualizado!");
       } else {
-        const { error } = await supabase.from("kefel_eventos").insert(eventData);
+        const { error } = await supabase.from("kefel_eventos").insert(payload);
         if (error) throw error;
-        
-        // Disparar notificação PUSH para todos
-        try {
-          await sendPushNotification({
-            headings: "Novo Evento!",
-            contents: `Confira: ${titulo} - Toque para detalhes.`,
-            url: `${window.location.origin}/eventos`
-          });
-        } catch(e) {
-          console.error("Erro ao enviar push:", e);
-        }
+        showToast("Evento publicado na agenda!");
       }
 
       setShowForm(false);
-      fetchEvents();
       resetForm();
+      await fetchEvents();
     } catch (err: any) {
-      showToast("Erro ao salvar evento", "error");
+      showToast("Erro ao salvar evento: " + (err?.message || ""), "error");
     } finally {
       setSaving(false);
     }
-  }
-
-  const handleEdit = (event: Evento) => {
-    const d = new Date(event.data_hora);
-    setEditId(event.id);
-    setTitulo(event.titulo);
-    setDescricao(event.descricao);
-    setData(d.toISOString().split('T')[0]);
-    setHora(d.toTimeString().split(' ')[0].substring(0, 5));
-    setEndereco(event.endereco);
-    setPreco(event.preco);
-    setTipo(event.tipo);
-    setPixKey(event.pix_key || "");
-    setCotaDesc(event.cota_desc || "");
-    setImageUrl(event.imagem_url);
-    setBannerPosY(event.banner_pos_y || 50);
-    setShowForm(true);
   };
 
-  const resetForm = () => {
-    setTitulo(""); setDescricao(""); setData(""); setHora(""); 
-    setEndereco(""); setPreco(0); setTipo("gratuito"); setPixKey(""); setCotaDesc("");
-    setImageFile(null); setImagePreview(null); setImageUrl(""); setBannerPosY(50); setEditId(null);
-  };
+  const now = new Date();
+  const filteredEventos = eventos.filter((ev) => {
+    const isPast = new Date(ev.data_hora) < now;
+    const isMine = ev.kefel_eventos_inscritos?.some((i) => i.user_id === user?.id);
+    if (activeTab === "proximos") return !isPast;
+    if (activeTab === "inscritos") return Boolean(isMine);
+    return isPast;
+  });
 
   return (
-    <div className="flex flex-col h-screen bg-transparent pt-14 pb-24 px-6 overflow-y-auto">
-      <header className="flex justify-between items-center mb-8 pt-4">
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-5 pb-10 space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-           <h1 className="text-2xl font-black text-gray-900 italic uppercase">Agenda</h1>
-           <div className="h-1.5 w-12 bg-[#1B3B6B] rounded-full mt-1"></div>
+          <h1 className="font-heading text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+            Eventos do Discipulado
+          </h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            Confira a programação e garanta sua inscrição.
+          </p>
         </div>
-        {(user?.role === 'master' || user?.role === 'lider') && (
-          <button onClick={() => setShowForm(true)} className="bg-black text-white p-3.5 rounded-2xl shadow-premium shadow-black/10 active:scale-95 transition-soft">
-            <Plus size={20} />
+
+        {isLeaderOrMaster && (
+          <button
+            onClick={() => {
+              resetForm();
+              setShowForm(true);
+            }}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#1B3B6B] hover:bg-[#152f57] text-white font-semibold text-sm shadow-sm active:scale-95 transition-all shrink-0"
+          >
+            <Plus size={17} />
+            <span>Novo Evento</span>
           </button>
         )}
-      </header>
+      </div>
+
+      {/* Tabs */}
+      <div className="grid grid-cols-3 p-1 rounded-xl bg-slate-200/70 dark:bg-white/5 max-w-md">
+        {(
+          [
+            { id: "proximos", label: "Próximos" },
+            { id: "inscritos", label: "Meus Eventos" },
+            { id: "passados", label: "Passados" },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            onClick={() => setActiveTab(t.id)}
+            className={`py-2 text-xs font-semibold rounded-lg transition-all ${
+              activeTab === t.id
+                ? "bg-white dark:bg-[#1B3B6B] text-slate-900 dark:text-white shadow-sm"
+                : "text-slate-600 dark:text-slate-400"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
 
       {loading ? (
-        <div className="flex-1 flex items-center justify-center"><Loader2 className="animate-spin text-[#1B3B6B]" /></div>
+        <div className="py-16 flex justify-center">
+          <Loader2 className="animate-spin text-[#1B3B6B] dark:text-blue-400" size={28} />
+        </div>
+      ) : filteredEventos.length === 0 ? (
+        <div className="rounded-3xl bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/10 p-12 text-center space-y-2">
+          <Calendar size={34} className="mx-auto text-slate-300 dark:text-slate-600" />
+          <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+            Nenhum evento nesta aba.
+          </p>
+        </div>
       ) : (
-        <div className="grid gap-6 pb-10">
-          {eventos.map(event => {
-            const date = new Date(event.data_hora);
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          {filteredEventos.map((event) => {
+            const d = new Date(event.data_hora);
+            const isPast = d < now;
+            const isInscribed = Boolean(
+              event.kefel_eventos_inscritos?.some((i) => i.user_id === user?.id)
+            );
+            const inscCount = event.kefel_eventos_inscritos?.length || 0;
+            const canEdit = user?.role === "master" || user?.id === event.criado_por;
+
             return (
-              <div key={event.id} className="glass-panel p-6 rounded-[2.5rem] shadow-sm flex flex-col gap-5 transition-soft group border-white/50 relative overflow-hidden">
-                 <div className="absolute top-0 right-0 w-32 h-32 bg-[#1B3B6B]/5 rounded-full -mr-16 -mt-16 blur-2xl" />
-                 
-                 <div className="relative h-48 w-full rounded-[2rem] overflow-hidden shadow-inner bg-gray-50 border border-black/5">
-                    {event.imagem_url ? (
-                      <img 
-                        src={event.imagem_url} 
-                        className="w-full h-full object-cover transition-soft group-hover:scale-105" 
-                        style={{ objectPosition: `center ${event.banner_pos_y || 50}%` }}
-                      />
-                    ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-indigo-50 to-white text-[#1B3B6B]/20">
-                         <ImageIcon size={48} />
-                      </div>
+              <div
+                id={`event-${event.id}`}
+                key={event.id}
+                className="rounded-3xl bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/10 overflow-hidden shadow-sm flex flex-col"
+              >
+                {/* Banner */}
+                <div className="relative h-44 bg-slate-100 dark:bg-white/5 overflow-hidden">
+                  {event.imagem_url ? (
+                    <img
+                      src={event.imagem_url}
+                      alt={event.titulo}
+                      className="w-full h-full object-cover"
+                      style={{ objectPosition: `center ${event.banner_pos_y || 50}%` }}
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#1B3B6B]/10 to-blue-500/5 text-[#1B3B6B]/30">
+                      <ImageIcon size={40} />
+                    </div>
+                  )}
+
+                  {/* Data Badge */}
+                  <div className="absolute top-3 left-3 bg-white/95 dark:bg-slate-900/90 backdrop-blur px-3 py-1.5 rounded-xl shadow text-center min-w-[52px]">
+                    <p className="text-[10px] font-bold uppercase text-[#1B3B6B] dark:text-blue-400 leading-none">
+                      {d.toLocaleDateString("pt-BR", { month: "short" }).replace(".", "")}
+                    </p>
+                    <p className="text-lg font-extrabold text-slate-900 dark:text-white leading-tight">
+                      {d.getDate()}
+                    </p>
+                  </div>
+
+                  {/* Ações no topo */}
+                  <div className="absolute top-3 right-3 flex items-center gap-1.5">
+                    {canEdit && (
+                      <>
+                        <button
+                          onClick={() => handleEdit(event)}
+                          title="Editar evento"
+                          className="p-2 rounded-xl bg-white/90 dark:bg-slate-900/85 text-slate-700 dark:text-slate-200 shadow hover:scale-105 transition-transform"
+                        >
+                          <Pencil size={15} />
+                        </button>
+                        <button
+                          onClick={() => handleDelete(event.id)}
+                          title="Excluir evento"
+                          className="p-2 rounded-xl bg-white/90 dark:bg-slate-900/85 text-rose-500 shadow hover:scale-105 transition-transform"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </>
                     )}
-                    
-                    <div className="absolute top-4 right-4 flex gap-2 z-20">
-                        {(user?.role === 'master' || user?.role === 'lider' || user?.id === event.criado_por) && (
-                          <button onClick={() => { setShowInscriptions(event.id); fetchInscriptions(event.id); }} className="bg-[#1B3B6B] p-3 rounded-2xl text-white shadow-xl active:scale-90 transition-soft flex items-center gap-2">
-                            <Users size={18} />
-                            <span className="text-[10px] font-black uppercase">{event.kefel_eventos_inscritos?.length || 0}</span>
-                          </button>
-                        )}
-                        {(user?.role === 'master' || user?.id === event.criado_por) && (
+                    <button
+                      onClick={() => handleShareEvent(event)}
+                      title="Compartilhar evento"
+                      className="p-2 rounded-xl bg-white/90 dark:bg-slate-900/85 text-[#1B3B6B] dark:text-blue-300 shadow hover:scale-105 transition-transform"
+                    >
+                      <Share2 size={15} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Conteúdo */}
+                <div className="p-5 flex-1 flex flex-col gap-3.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <h3 className="font-heading text-lg font-bold text-slate-900 dark:text-white leading-snug">
+                      {event.titulo}
+                    </h3>
+                    <span
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 ${
+                        event.tipo === "pago"
+                          ? "bg-blue-50 dark:bg-blue-500/15 text-[#1B3B6B] dark:text-blue-300"
+                          : event.tipo === "cota"
+                          ? "bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                          : "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                      }`}
+                    >
+                      {event.tipo === "pago"
+                        ? `R$ ${Number(event.preco || 0).toFixed(2)}`
+                        : event.tipo === "cota"
+                        ? "Cota"
+                        : "Gratuito"}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Clock size={13} />
+                      {d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <MapPin size={13} /> {event.endereco}
+                    </span>
+                  </div>
+
+                  {event.descricao && (
+                    <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed line-clamp-3">
+                      {event.descricao}
+                    </p>
+                  )}
+
+                  {event.tipo === "pago" && event.pix_key && (
+                    <div className="p-3 rounded-xl bg-slate-100 dark:bg-white/5 flex items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <QrCode size={15} className="text-[#1B3B6B] dark:text-blue-400 shrink-0" />
+                        <span className="font-medium text-slate-700 dark:text-slate-200 truncate">
+                          Pix: {event.pix_key}
+                        </span>
+                      </div>
+                      <button
+                        onClick={() => {
+                          navigator.clipboard.writeText(event.pix_key || "");
+                          showToast("Chave Pix copiada!", "info");
+                        }}
+                        className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-white/10 text-slate-500 shrink-0"
+                      >
+                        <Copy size={13} />
+                      </button>
+                    </div>
+                  )}
+
+                  {event.tipo === "cota" && event.cota_desc && (
+                    <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                      <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                      <span>{event.cota_desc}</span>
+                    </div>
+                  )}
+
+                  <div className="mt-auto pt-2 space-y-2">
+                    {!isPast && (
+                      <button
+                        disabled={busyEventId === event.id}
+                        onClick={() => handleToggleInscription(event, isInscribed)}
+                        className={`w-full py-3 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-2 ${
+                          isInscribed
+                            ? "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 hover:bg-emerald-100 dark:hover:bg-emerald-500/20"
+                            : "bg-[#1B3B6B] hover:bg-[#152f57] text-white shadow-sm active:scale-[0.99]"
+                        }`}
+                      >
+                        {busyEventId === event.id ? (
+                          <Loader2 size={16} className="animate-spin" />
+                        ) : isInscribed ? (
                           <>
-                            <button onClick={() => handleEdit(event)} className="bg-white/90 backdrop-blur p-3 rounded-2xl text-amber-500 shadow-xl active:scale-90 transition-soft">
-                               <ImageIcon size={18} />
-                            </button>
-                            <button onClick={() => handleDelete(event.id)} className="bg-white/90 backdrop-blur p-3 rounded-2xl text-rose-500 shadow-xl active:scale-90 transition-soft">
-                               <Trash2 size={18} />
-                            </button>
+                            <CheckCircle2 size={16} /> Presença confirmada (tocar para cancelar)
+                          </>
+                        ) : (
+                          <>
+                            <Plus size={16} /> Quero Participar
                           </>
                         )}
-                        <button 
-                           onClick={() => {
-                             const url = `${window.location.origin}/eventos?id=${event.id}`;
-                             const dataFormatada = new Date(event.data).toLocaleDateString('pt-BR');
-                             const valorStr = event.valor > 0 ? `Valor: R$ ${event.valor.toFixed(2)}` : 'GRATUITO';
-                             const shareText = `*${event.titulo}*\n\n📅 Data: ${dataFormatada}\n⏰ Horário: ${event.hora}\n📍 Local: ${event.endereco}\n🎟️ ${valorStr}\n\nGaranta sua vaga e confirme sua presença pelo app Kefel:`;
-                             
-                             if (navigator.share) {
-                               navigator.share({ title: event.titulo, text: shareText, url }).catch(console.error);
-                             } else {
-                               navigator.clipboard.writeText(`${shareText}\n${url}`);
-                               showToast("Mensagem e link copiados para compartilhar!");
-                             }
-                           }} 
-                           className="bg-white/90 backdrop-blur p-3 rounded-2xl text-[#1B3B6B] shadow-xl active:scale-90 transition-soft"
-                        >
-                           <Share2 size={18} />
-                        </button>
-                    </div>
-
-                    <div className="absolute top-4 left-4 bg-black/80 backdrop-blur-md px-4 py-2 rounded-2xl shadow-xl flex flex-col items-center min-w-[60px] border border-white/10 z-20">
-                       <span className="text-[10px] font-black uppercase text-[#1B3B6B]">{date.toLocaleDateString('pt-BR', { month: 'short' })}</span>
-                       <span className="text-xl font-black text-white tracking-tighter leading-none mt-0.5">{date.getDate()}</span>
-                    </div>
-                 </div>
-
-                  <div className="px-1 space-y-4">
-                    <div className="flex justify-between items-start gap-4">
-                       <h3 className="text-xl font-black text-gray-900 italic uppercase tracking-tighter leading-tight flex-1">{event.titulo}</h3>
-                       <div className={`px-3 py-1.5 rounded-xl text-[9px] font-black uppercase tracking-widest flex items-center gap-2 ${event.tipo === 'pago' ? 'bg-[#1B3B6B]/5 text-[#1B3B6B]' : 'bg-green-50 text-green-600'}`}>
-                          {event.tipo}
-                       </div>
-                    </div>
-                    
-                    <div className="flex flex-wrap items-center gap-4 opacity-60">
-                       <div className="flex items-center gap-1.5">
-                          <Clock size={12} className="text-[#1B3B6B]" />
-                          <span className="text-[10px] font-black uppercase">{date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
-                       </div>
-                       <div className="flex items-center gap-1.5 min-w-0">
-                          <MapPin size={12} className="text-rose-500" />
-                          <span className="text-[10px] font-black uppercase truncate">{event.endereco}</span>
-                       </div>
-                    </div>
-
-                    <p className="text-sm text-gray-500 line-clamp-2 leading-relaxed italic">"{event.descricao}"</p>
-
-                    {/* Status de Inscrição e Botão para Usuário */}
-                    {(() => {
-                        const isInscribed = event.kefel_eventos_inscritos?.some((i: any) => i.id === user?.id || (i.user_id && i.user_id === user?.id));
-                        
-                        if (isInscribed) {
-                          return (
-                            <div className="w-full bg-green-50 text-green-600 py-4 rounded-2xl flex items-center justify-center gap-2 border border-green-100 mb-2">
-                               <CheckCircle size={18} />
-                               <span className="text-[10px] font-black uppercase tracking-widest">Sua Presença Confirmada!</span>
-                            </div>
-                          );
-                        }
-
-                        return (
-                          <button 
-                            onClick={async () => {
-                               if (!user) return showToast("Faça login para se inscrever!", "info");
-                               const { error } = await supabase.from("kefel_eventos_inscritos").insert({ evento_id: event.id, user_id: user.id });
-                               if (!error) {
-                                  showToast("Inscrição confirmada! 🚀");
-                                  fetchEvents();
-                               } else {
-                                  showToast("Erro ao se inscrever", "error");
-                               }
-                            }}
-                            className="w-full bg-black text-white py-5 rounded-[2rem] flex items-center justify-center gap-3 shadow-lg active:scale-95 transition-soft mb-2 group"
-                          >
-                             <div className="w-8 h-8 bg-white/20 rounded-xl flex items-center justify-center group-hover:bg-[#1B3B6B] transition-soft">
-                                <Plus size={16} />
-                             </div>
-                             <span className="text-[10px] font-black uppercase tracking-widest italic">Quero Participar</span>
-                          </button>
-                        );
-                    })()}
-
-                    {/* Botão de Gestão Master/Líder - Mais visível */}
-                    {(user?.role === 'master' || user?.role === 'lider') && (
-                      <button 
-                        onClick={() => { setShowInscriptions(event.id); fetchInscriptions(event.id); }} 
-                        className="w-full mt-2 bg-gray-50 border border-dashed border-[#1B3B6B]/20 py-4 rounded-2xl flex items-center justify-center gap-3 text-[#1B3B6B] hover:bg-[#1B3B6B]/5 transition-soft active:scale-95"
-                      >
-                         <Users size={18} />
-                         <span className="text-[10px] font-black uppercase tracking-widest">Relatório: {event.kefel_eventos_inscritos?.length || 0} Inscritos</span>
                       </button>
                     )}
-                 </div>
+
+                    {isLeaderOrMaster && (
+                      <button
+                        onClick={() => {
+                          setShowInscriptions(event.id);
+                          fetchInscriptions(event.id);
+                        }}
+                        className="w-full py-2.5 rounded-xl bg-slate-100 dark:bg-white/5 hover:bg-slate-200/80 dark:hover:bg-white/10 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+                      >
+                        <Users size={15} />
+                        <span>Lista de Inscritos ({inscCount})</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
             );
           })}
         </div>
       )}
 
-      {/* Modal Relatório de Inscrições */}
-      <AnimatePresence>
-        {showInscriptions && (
-          <div className="fixed inset-0 z-[110] bg-black/60 backdrop-blur-md flex items-end">
-            <motion.div 
-               initial={{ y: "100%" }}
-               animate={{ y: 0 }}
-               exit={{ y: "100%" }}
-               transition={{ type: "spring", damping: 25, stiffness: 200 }}
-               className="bg-white w-full h-[85vh] rounded-t-[4.5rem] p-8 flex flex-col shadow-2xl max-w-[430px] mx-auto relative"
-            >
-               <div className="flex justify-between items-center mb-6 px-2">
-                   <div>
-                     <h2 className="text-xl font-black text-gray-900 dark:text-white italic uppercase tracking-tighter">Inscritos</h2>
-                     <p className="text-[10px] font-black uppercase text-[#1B3B6B] dark:text-blue-400 tracking-widest">{inscribedUsers.length} Participantes Confirmados</p>
-                   </div>
-                   <div className="flex items-center gap-2">
-                      <button 
-                         onClick={handleExportToWhatsApp} 
-                         className="bg-[#25D366] hover:bg-[#20ba5a] text-white p-3 rounded-full shadow-md active:scale-90 transition-all flex items-center justify-center"
-                         title="Exportar para WhatsApp"
-                      >
-                         <Share2 size={18} />
-                      </button>
-                      <button onClick={() => setShowInscriptions(null)} className="glass-panel p-3 rounded-full text-gray-800 dark:text-white"><X size={20} /></button>
-                   </div>
+      {/* Modal Inscritos */}
+      {showInscriptions && (
+        <div
+          className="fixed inset-0 z-[110] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setShowInscriptions(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-[#111827] w-full max-w-lg h-[82dvh] rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-white/10 shadow-2xl flex flex-col overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-slate-100 dark:border-white/10 flex items-center justify-between">
+              <div>
+                <h2 className="font-heading text-lg font-bold text-slate-900 dark:text-white">
+                  Inscritos ({inscribedUsers.length})
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {eventos.find((e) => e.id === showInscriptions)?.titulo}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleExportToWhatsApp}
+                  className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Share2 size={14} /> WhatsApp
+                </button>
+                <button
+                  onClick={() => setShowInscriptions(null)}
+                  className="p-2 rounded-full bg-slate-100 dark:bg-white/10 text-slate-500 dark:text-slate-300"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            <div className="px-5 pt-3">
+              <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 dark:bg-white/5">
+                <button
+                  onClick={() => setReportTab("participants")}
+                  className={`py-2 text-xs font-semibold rounded-lg ${
+                    reportTab === "participants"
+                      ? "bg-white dark:bg-[#1B3B6B] text-slate-900 dark:text-white shadow-sm"
+                      : "text-slate-500 dark:text-slate-400"
+                  }`}
+                >
+                  Por Célula
+                </button>
+                <button
+                  onClick={() => setReportTab("ranking")}
+                  className={`py-2 text-xs font-semibold rounded-lg ${
+                    reportTab === "ranking"
+                      ? "bg-white dark:bg-[#1B3B6B] text-slate-900 dark:text-white shadow-sm"
+                      : "text-slate-500 dark:text-slate-400"
+                  }`}
+                >
+                  Ranking Células
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              {loadingInsc ? (
+                <div className="py-12 flex justify-center">
+                  <Loader2 className="animate-spin text-[#1B3B6B]" />
                 </div>
-
-                {/* Tabs Segmented Control */}
-                <div className="flex bg-gray-100 dark:bg-zinc-800 p-1 rounded-2xl mb-6 shrink-0">
-                  <button 
-                    onClick={() => setReportTab('participants')}
-                    className={`flex-1 py-2.5 text-[10px] font-black uppercase tracking-wider rounded-xl transition-all ${reportTab === 'participants' ? 'bg-white dark:bg-zinc-700 shadow-sm text-gray-900 dark:text-white' : 'text-gray-400 dark:text-gray-500'}`}
-                  >
-                    Participantes
-                  </button>
-                  <button 
-                    onClick={() => setReportTab('ranking')}
-                    className={`flex-1 py-2.5 text-[10px] font-black uppercase tracking-wider rounded-xl transition-all ${reportTab === 'ranking' ? 'bg-white dark:bg-zinc-700 shadow-sm text-gray-900 dark:text-white' : 'text-gray-400 dark:text-gray-500'}`}
-                  >
-                    🏆 Ranking Células
-                  </button>
-                </div>
-                
-                <div className="flex-1 overflow-y-auto space-y-6 pb-24 pr-1">
-                   {loadingInsc ? (
-                     <div className="py-20 text-center"><Loader2 className="animate-spin mx-auto text-[#1B3B6B]" /></div>
-                    ) : inscribedUsers.length === 0 ? (
-                     <div className="py-20 text-center space-y-4">
-                        <Users size={48} className="mx-auto text-gray-100" />
-                        <p className="text-gray-400 font-black uppercase text-[10px] tracking-widest">Ninguém inscrito ainda</p>
-                     </div>
-                  ) : reportTab === 'participants' ? (
-                     // Agrupar por Célula Compacto
-                     Array.from(new Set(inscribedUsers.map(i => i.kefel_profiles?.celula_id || 'sem-celula'))).map(celId => {
-                        const celName = celulasRepo.find(c => c.id === celId)?.nome || "Visitantes / Sem Célula";
-                        const membersInCel = inscribedUsers.filter(i => (i.kefel_profiles?.celula_id || 'sem-celula') === celId);
-
-                        if (membersInCel.length === 0) return null;
-
+              ) : inscribedUsers.length === 0 ? (
+                <p className="py-12 text-center text-sm text-slate-400">Ninguém inscrito ainda.</p>
+              ) : reportTab === "participants" ? (
+                Array.from(new Set(inscribedUsers.map((i) => i.kefel_profiles?.celula_id || "sem-celula"))).map(
+                  (celId) => {
+                    const celName = celulasRepo.find((c) => c.id === celId)?.nome || "Sem Célula";
+                    const members = inscribedUsers.filter(
+                      (i) => (i.kefel_profiles?.celula_id || "sem-celula") === celId
+                    );
+                    return (
+                      <div key={String(celId)} className="space-y-2">
+                        <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300 px-1">
+                          <span>{celName}</span>
+                          <span>{members.length}</span>
+                        </div>
+                        <div className="space-y-1.5">
+                          {members.map((m) => (
+                            <div
+                              key={m.id}
+                              className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-white/5"
+                            >
+                              <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                                {m.kefel_profiles?.nome || "Membro"}
+                              </span>
+                              <CheckCircle2 size={14} className="text-emerald-500" />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  }
+                )
+              ) : (
+                <div className="space-y-2.5">
+                  {(() => {
+                    const counts: Record<string, { name: string; count: number }> = {};
+                    inscribedUsers.forEach((insc) => {
+                      const cid = insc.kefel_profiles?.celula_id || "sem-celula";
+                      const cname = celulasRepo.find((c) => c.id === cid)?.nome || "Sem Célula";
+                      if (!counts[cid]) counts[cid] = { name: cname, count: 0 };
+                      counts[cid].count += 1;
+                    });
+                    return Object.entries(counts)
+                      .map(([id, v]) => ({ id, ...v }))
+                      .sort((a, b) => b.count - a.count)
+                      .map((item, idx) => {
+                        const pct = Math.round((item.count / inscribedUsers.length) * 100);
                         return (
-                           <div key={String(celId)} className="space-y-2">
-                              <div className="flex items-center justify-between bg-gray-100/50 dark:bg-zinc-800/40 px-4 py-2 rounded-xl border border-gray-200/50 dark:border-white/5">
-                                 <h4 className="text-[10px] font-black text-gray-800 dark:text-gray-200 uppercase italic tracking-wider">{celName}</h4>
-                                 <span className="text-[9px] font-black text-[#1B3B6B] dark:text-blue-400 bg-white dark:bg-zinc-800 px-2 py-0.5 rounded-md shadow-sm">{membersInCel.length}</span>
-                              </div>
-                              
-                              <div className="grid gap-2">
-                                 {membersInCel.map(insc => {
-                                   const prof = Array.isArray(insc.kefel_profiles) ? insc.kefel_profiles[0] : (insc.kefel_profiles as any);
-                                   return (
-                                     <div key={insc.id} className="flex items-center gap-3 p-2 px-3.5 glass-panel rounded-2xl border-white/80 dark:border-white/5 shadow-sm">
-                                       <div className="w-8 h-8 bg-white dark:bg-zinc-900 rounded-xl overflow-hidden border border-gray-100 dark:border-white/10 shadow-sm p-0.5 flex items-center justify-center shrink-0">
-                                          {prof?.avatar_url ? <img src={prof.avatar_url} className="w-full h-full object-cover rounded-lg" /> : <User className="w-full h-full p-1.5 text-gray-300" />}
-                                       </div>
-                                       <div className="flex-1 min-w-0">
-                                         <p className="font-black text-gray-800 dark:text-gray-100 uppercase italic text-[11px] leading-tight truncate">{prof?.nome || "Membro"}</p>
-                                         <p className="text-[8px] text-[#1B3B6B]/40 dark:text-white/30 font-black uppercase tracking-widest mt-0.5">{insc.confirmado_em ? new Date(insc.confirmado_em).toLocaleDateString('pt-BR') : 'Agora'}</p>
-                                       </div>
-                                       <div className="bg-green-50 dark:bg-green-950/30 text-green-600 dark:text-green-400 p-1.5 rounded-xl shrink-0">
-                                          <CheckCircle size={12} />
-                                       </div>
-                                     </div>
-                                   );
-                                 })}
-                              </div>
-                           </div>
+                          <div
+                            key={item.id}
+                            className="p-3.5 rounded-xl bg-slate-50 dark:bg-white/5 space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between text-xs font-semibold">
+                              <span className="text-slate-800 dark:text-slate-100">
+                                {idx + 1}º · {item.name}
+                              </span>
+                              <span className="text-[#1B3B6B] dark:text-blue-400 font-bold">
+                                {item.count} ({pct}%)
+                              </span>
+                            </div>
+                            <div className="h-1.5 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
+                              <div className="h-full bg-[#1B3B6B] dark:bg-blue-500" style={{ width: `${pct}%` }} />
+                            </div>
+                          </div>
                         );
-                     })
-                  ) : (
-                     // View Ranking por Célula
-                     <div className="space-y-3">
-                       {(() => {
-                          const cellCounts: Record<string, { name: string; image: string; count: number }> = {};
-                          
-                          celulasRepo.forEach(c => {
-                            cellCounts[c.id] = { name: c.nome, image: c.imagem_url || "", count: 0 };
-                          });
-                          
-                          cellCounts['sem-celula'] = { name: "Visitantes / Sem Célula", image: "", count: 0 };
-                          
-                          inscribedUsers.forEach(insc => {
-                            const celId = insc.kefel_profiles?.celula_id || 'sem-celula';
-                            if (!cellCounts[celId]) {
-                              cellCounts[celId] = { name: "Visitantes / Sem Célula", image: "", count: 0 };
-                            }
-                            cellCounts[celId].count += 1;
-                          });
-                          
-                          const ranking = Object.entries(cellCounts)
-                            .map(([id, val]) => ({ id, ...val }))
-                            .sort((a, b) => b.count - a.count);
-
-                          return ranking.map((item, idx) => {
-                             const isTop3 = idx < 3;
-                             const medalColors = ['bg-amber-400 text-amber-950', 'bg-slate-300 text-slate-900', 'bg-amber-600 text-amber-50', 'bg-gray-100 dark:bg-zinc-800 text-gray-400 dark:text-gray-500'];
-                             const medalLabel = ['🥇', '🥈', '🥉', `${idx + 1}º`][Math.min(idx, 3)];
-                             const percentage = inscribedUsers.length > 0 ? (item.count / inscribedUsers.length) * 100 : 0;
-
-                             return (
-                               <div key={item.id} className="glass-panel p-2.5 px-4 rounded-2xl border-white/80 dark:border-white/5 flex items-center gap-3 relative overflow-hidden shadow-sm">
-                                  <div className="absolute inset-0 bg-[#1B3B6B]/5 dark:bg-white/5 origin-left" style={{ width: `${percentage}%`, zIndex: -1 }} />
-                                  
-                                  <div className={`w-6 h-6 rounded-full flex items-center justify-center font-black text-[10px] shrink-0 ${isTop3 ? medalColors[idx] : medalColors[3]}`}>
-                                     {medalLabel}
-                                  </div>
-                                  
-                                  <div className="w-8 h-8 rounded-lg bg-gray-50 dark:bg-zinc-800 overflow-hidden border border-gray-100 dark:border-white/10 flex items-center justify-center shrink-0">
-                                     {item.image ? <img src={item.image} className="w-full h-full object-cover" /> : <Users size={14} className="text-gray-300" />}
-                                  </div>
-                                  
-                                  <div className="flex-1 min-w-0">
-                                     <h5 className="text-[10px] font-black uppercase italic text-gray-800 dark:text-gray-200 leading-none truncate">{item.name}</h5>
-                                     <div className="w-full bg-gray-200/50 dark:bg-zinc-800 h-1 rounded-full mt-1.5 overflow-hidden">
-                                        <div className="bg-[#1B3B6B] dark:bg-blue-500 h-full transition-all" style={{ width: `${percentage}%` }} />
-                                     </div>
-                                  </div>
-                                  
-                                  <div className="text-right shrink-0">
-                                     <span className="text-[11px] font-black text-[#1B3B6B] dark:text-blue-400">{item.count}</span>
-                                     <span className="text-[6px] block font-black uppercase text-gray-400 mt-0.5">inscritos</span>
-                                  </div>
-                               </div>
-                             );
-                          });
-                       })()}
-                     </div>
-                  )}
+                      });
+                  })()}
                 </div>
-            </motion.div>
+              )}
+            </div>
           </div>
-        )}
-      </AnimatePresence>
+        </div>
+      )}
 
       {/* Modal Criar/Editar Evento */}
-      <AnimatePresence>
-        {showForm && (
-          <div className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-md flex items-end">
-            <motion.div 
-               initial={{ y: "100%" }}
-               animate={{ y: 0 }}
-               exit={{ y: "100%" }}
-               transition={{ type: "spring", damping: 25, stiffness: 200 }}
-               className="bg-white w-full h-[92vh] rounded-t-[3.5rem] p-8 overflow-y-auto shadow-2xl pb-32 max-w-[430px] mx-auto relative"
-            >
-              <div className="flex justify-between items-center mb-10">
-                 <div>
-                    <h2 className="text-2xl font-black text-gray-900 italic uppercase">{editId ? "Editar Evento" : "Novo Evento"}</h2>
-                    <div className="h-1.5 w-12 bg-[#1B3B6B] rounded-full mt-1"></div>
-                 </div>
-                 <button onClick={() => setShowForm(false)} className="glass-panel p-3 rounded-full"><X size={20} /></button>
-              </div>
+      {showForm && (
+        <div
+          className="fixed inset-0 z-[110] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setShowForm(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-[#111827] w-full max-w-lg max-h-[90dvh] rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-white/10 shadow-2xl flex flex-col overflow-hidden"
+          >
+            <div className="px-6 py-4 border-b border-slate-100 dark:border-white/10 flex items-center justify-between">
+              <h2 className="font-heading text-lg font-bold text-slate-900 dark:text-white">
+                {editId ? "Editar Evento" : "Novo Evento"}
+              </h2>
+              <button
+                onClick={() => setShowForm(false)}
+                className="p-2 rounded-full bg-slate-100 dark:bg-white/10 text-slate-500 dark:text-slate-300"
+              >
+                <X size={18} />
+              </button>
+            </div>
 
-              <form onSubmit={handleSubmit} className="space-y-8">
-                <div className="space-y-3">
-                  <p className="text-[10px] font-black text-gray-400 uppercase tracking-[0.2em] ml-6">Banner Principal</p>
-                  <div className="relative h-56 rounded-[3rem] bg-gray-50 border-2 border-dashed border-gray-200 overflow-hidden flex items-center justify-center transition-soft hover:border-indigo-300 group">
-                    {(imagePreview || imageUrl) ? (
-                      <>
-                        <img src={imagePreview || imageUrl} className="w-full h-full object-cover" style={{ objectPosition: `center ${bannerPosY}%` }} />
-                        <button type="button" onClick={() => {setImageFile(null); setImagePreview(null); setImageUrl("");}} className="absolute top-4 right-4 bg-black/50 text-white p-2 rounded-xl backdrop-blur-md z-10"><X size={16}/></button>
-                      </>
-                    ) : (
-                      <label className="cursor-pointer flex flex-col items-center p-10 text-center">
-                         <div className="w-16 h-16 bg-white rounded-2xl shadow-sm flex items-center justify-center text-[#1B3B6B]/20 mb-4 group-hover:scale-110 transition-soft">
-                            <Camera size={32} />
-                         </div>
-                         <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Escolher Foto do Banner</span>
-                         <input type="file" className="hidden" accept="image/*" onChange={handleImageChange} />
-                      </label>
-                    )}
-                  </div>
-
-                  {(imagePreview || imageUrl) && (
-                    <div className="space-y-4 px-4">
-                      <div className="flex justify-between items-center">
-                        <p className="text-[9px] font-black text-[#1B3B6B] uppercase tracking-widest italic">Ajustar enquadramento vertical</p>
-                        <span className="text-[9px] font-black text-gray-400">{bannerPosY}%</span>
-                      </div>
-                      <input 
-                        type="range" 
-                        min="0" 
-                        max="100" 
-                        value={bannerPosY} 
-                        onChange={(e) => setBannerPosY(parseInt(e.target.value))}
-                        className="w-full h-1.5 bg-gray-100 rounded-lg appearance-none cursor-pointer accent-indigo-600"
+            <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-4">
+              {/* Banner */}
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Imagem do Banner (opcional)
+                </label>
+                <div className="relative h-40 rounded-2xl bg-slate-100 dark:bg-white/5 border-2 border-dashed border-slate-200 dark:border-white/15 overflow-hidden flex items-center justify-center">
+                  {imagePreview || imageUrl ? (
+                    <>
+                      <img
+                        src={imagePreview || imageUrl}
+                        alt="Preview"
+                        className="w-full h-full object-cover"
+                        style={{ objectPosition: `center ${bannerPosY}%` }}
                       />
-                    </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setImageFile(null);
+                          setImagePreview(null);
+                          setImageUrl("");
+                        }}
+                        className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/60 text-white"
+                      >
+                        <X size={14} />
+                      </button>
+                    </>
+                  ) : (
+                    <label className="cursor-pointer flex flex-col items-center gap-1.5 text-slate-400">
+                      <Camera size={24} />
+                      <span className="text-xs font-medium">Escolher imagem</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) {
+                            setImageFile(f);
+                            setImagePreview(URL.createObjectURL(f));
+                          }
+                        }}
+                      />
+                    </label>
                   )}
                 </div>
-
-                <div className="space-y-1">
-                  <p className="text-[10px] font-black text-gray-400 uppercase tracking-[0.2em] ml-6">O que vai acontecer?</p>
-                  <input required placeholder="TÍTULO DO EVENTO" value={titulo} onChange={e => setTitulo(e.target.value)} className="w-full bg-gray-50 p-6 rounded-[1.8rem] font-black italic uppercase text-xs outline-none focus:bg-[#1B3B6B]/5 border border-transparent focus:border-indigo-100 transition-soft" />
-                </div>
-
-                <textarea placeholder="DESCRIÇÃO COMPLETA..." value={descricao} onChange={e => setDescricao(e.target.value)} className="w-full bg-gray-50 p-7 rounded-[2rem] text-sm h-40 outline-none focus:bg-[#1B3B6B]/5 border border-transparent focus:border-indigo-100 transition-soft" />
-                
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-1">
-                    <p className="text-[10px] font-black text-gray-400 uppercase tracking-[0.2em] ml-6">Data</p>
-                    <input required type="date" value={data} onChange={e => setData(e.target.value)} className="w-full bg-gray-50 p-6 rounded-[1.8rem] font-bold text-xs outline-none" />
+                {(imagePreview || imageUrl) && (
+                  <div className="flex items-center gap-3 text-xs text-slate-500">
+                    <span>Posição vertical:</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={bannerPosY}
+                      onChange={(e) => setBannerPosY(parseInt(e.target.value, 10))}
+                      className="flex-1 accent-[#1B3B6B]"
+                    />
                   </div>
-                  <div className="space-y-1">
-                    <p className="text-[10px] font-black text-gray-400 uppercase tracking-[0.2em] ml-6">Horário</p>
-                    <input required type="time" value={hora} onChange={e => setHora(e.target.value)} className="w-full bg-gray-50 p-6 rounded-[1.8rem] font-bold text-xs outline-none" />
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Título
+                </label>
+                <input
+                  required
+                  value={titulo}
+                  onChange={(e) => setTitulo(e.target.value)}
+                  placeholder="Ex: Encontro de Jovens"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Descrição
+                </label>
+                <textarea
+                  rows={3}
+                  value={descricao}
+                  onChange={(e) => setDescricao(e.target.value)}
+                  placeholder="Detalhes do evento..."
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white resize-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Data
+                  </label>
+                  <input
+                    required
+                    type="date"
+                    value={data}
+                    onChange={(e) => setData(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Horário
+                  </label>
+                  <input
+                    required
+                    type="time"
+                    value={hora}
+                    onChange={(e) => setHora(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Local / Endereço
+                </label>
+                <input
+                  required
+                  value={endereco}
+                  onChange={(e) => setEndereco(e.target.value)}
+                  placeholder="Ex: Igreja Sede"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                  Tipo de inscrição
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(["gratuito", "pago", "cota"] as const).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setTipo(t)}
+                      className={`py-2.5 rounded-xl text-xs font-semibold capitalize border transition-colors ${
+                        tipo === t
+                          ? "bg-[#1B3B6B] border-[#1B3B6B] text-white"
+                          : "bg-slate-50 dark:bg-white/5 border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300"
+                      }`}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {tipo === "pago" && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      Valor (R$)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={preco}
+                      onChange={(e) => setPreco(Number(e.target.value))}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      Chave Pix
+                    </label>
+                    <input
+                      value={pixKey}
+                      onChange={(e) => setPixKey(e.target.value)}
+                      placeholder="CPF, e-mail ou chave"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white"
+                    />
                   </div>
                 </div>
+              )}
 
-                <div className="space-y-1">
-                  <p className="text-[10px] font-black text-gray-400 uppercase tracking-[0.2em] ml-6">Localização</p>
-                  <input required placeholder="ENDEREÇO OU LINK" value={endereco} onChange={e => setEndereco(e.target.value)} className="w-full bg-gray-50 p-6 rounded-[1.8rem] font-black italic uppercase text-xs outline-none" />
+              {tipo === "cota" && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    O que cada pessoa deve levar?
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={cotaDesc}
+                    onChange={(e) => setCotaDesc(e.target.value)}
+                    placeholder="Ex: Homens trazem refrigerante, mulheres trazem salgado..."
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white resize-none"
+                  />
                 </div>
-                
-                <div className="bg-gray-50 p-6 rounded-[2.5rem] space-y-6">
-                   <div className="flex gap-3">
-                      {['gratuito', 'pago', 'cota'].map(t => (
-                        <button key={t} type="button" onClick={() => setTipo(t as any)} className={`flex-1 py-5 rounded-2xl font-black text-[10px] uppercase transition-soft ${tipo === t ? 'bg-black text-white shadow-xl shadow-black/20' : 'bg-white text-gray-300 hover:text-gray-500'}`}>{t}</button>
-                      ))}
-                   </div>
-                   
-                   <AnimatePresence mode="wait">
-                    {tipo === 'pago' && (
-                      <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }} className="space-y-4">
-                        <input type="number" placeholder="VALOR POR PESSOA R$" value={preco} onChange={e => setPreco(Number(e.target.value))} className="w-full bg-white p-6 rounded-2xl font-black italic text-sm outline-none" />
-                        <input placeholder="CHAVE PIX PARA PAGAMENTO" value={pixKey} onChange={e => setPixKey(e.target.value)} className="w-full bg-white p-6 rounded-2xl font-black text-xs uppercase outline-none" />
-                      </motion.div>
-                    )}
-                    {tipo === 'cota' && (
-                      <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }} className="space-y-3">
-                        <p className="text-[9px] font-black text-amber-600 uppercase tracking-widest text-center px-4">Instruções sobre o que cada um deve levar</p>
-                        <textarea placeholder="EX: HOMENS LEVAM REFRIGERANTE, MULHERES LEVAM SALGADO..." value={cotaDesc} onChange={e => setCotaDesc(e.target.value)} className="w-full bg-white p-6 rounded-2xl font-bold text-xs h-28 outline-none" />
-                      </motion.div>
-                    )}
-                   </AnimatePresence>
-                </div>
+              )}
 
-                <button disabled={saving} type="submit" className="w-full bg-[#1B3B6B] text-white py-7 rounded-[2rem] font-black shadow-premium shadow-indigo-600/20 uppercase italic tracking-widest active:scale-95 transition-soft disabled:opacity-50">
-                  {saving ? <Loader2 className="animate-spin mx-auto" /> : (editId ? "Salvar Alterações" : "Publicar Evento na Agenda")}
-                </button>
-              </form>
-            </motion.div>
+              <button
+                type="submit"
+                disabled={saving}
+                className="w-full py-3.5 rounded-xl bg-[#1B3B6B] hover:bg-[#152f57] text-white font-semibold text-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {saving ? <Loader2 size={18} className="animate-spin" /> : editId ? "Salvar Alterações" : "Publicar Evento"}
+              </button>
+            </form>
           </div>
-        )}
-      </AnimatePresence>
+        </div>
+      )}
     </div>
   );
 }

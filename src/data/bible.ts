@@ -1,5 +1,32 @@
-// Importação dinâmica para não pesar no carregamento inicial do app
-const bibleData: Record<string, any> = {};
+export type BibleVersionId = 'ara' | 'ntlh' | 'mensagem';
+
+export interface BibleVersionInfo {
+  id: BibleVersionId;
+  shortName: string;
+  name: string;
+  description: string;
+}
+
+export const BIBLE_VERSIONS: BibleVersionInfo[] = [
+  {
+    id: 'ara',
+    shortName: 'ARA',
+    name: 'Almeida Revista e Atualizada',
+    description: 'Tradução clássica, fiel e reverente',
+  },
+  {
+    id: 'ntlh',
+    shortName: 'NTLH',
+    name: 'Nova Tradução na Linguagem de Hoje',
+    description: 'Linguagem clara, atual e acessível',
+  },
+  {
+    id: 'mensagem',
+    shortName: 'MSG',
+    name: 'A Mensagem',
+    description: 'Linguagem contemporânea e devocional',
+  },
+];
 
 export interface BibleVerse {
   book_id: string;
@@ -9,14 +36,21 @@ export interface BibleVerse {
 }
 
 export interface BibleBook {
-  id: string; // ID numérico (1-66) usado no JSON
+  id: string; // 1..66
   nome: string;
   abrev: string;
   testamento: 'AT' | 'NT';
   capitulos: number;
 }
 
-// Mapeamento de nomes e abreviações da Bíblia ACF (Ordenado por índice 0-65)
+export interface BibleSearchResult {
+  bookId: string;
+  bookName: string;
+  chapter: number;
+  verse: number;
+  text: string;
+}
+
 export const BIBLE_BOOKS: BibleBook[] = [
   { id: '1', nome: 'Gênesis', abrev: 'Gn', testamento: 'AT', capitulos: 50 },
   { id: '2', nome: 'Êxodo', abrev: 'Ex', testamento: 'AT', capitulos: 40 },
@@ -35,7 +69,7 @@ export const BIBLE_BOOKS: BibleBook[] = [
   { id: '15', nome: 'Esdras', abrev: 'Ed', testamento: 'AT', capitulos: 10 },
   { id: '16', nome: 'Neemias', abrev: 'Ne', testamento: 'AT', capitulos: 13 },
   { id: '17', nome: 'Ester', abrev: 'Et', testamento: 'AT', capitulos: 10 },
-  { id: '18', nome: 'Jó', abrev: 'Jo', testamento: 'AT', capitulos: 42 },
+  { id: '18', nome: 'Jó', abrev: 'Jó', testamento: 'AT', capitulos: 42 },
   { id: '19', nome: 'Salmos', abrev: 'Sl', testamento: 'AT', capitulos: 150 },
   { id: '20', nome: 'Provérbios', abrev: 'Pv', testamento: 'AT', capitulos: 31 },
   { id: '21', nome: 'Eclesiastes', abrev: 'Ec', testamento: 'AT', capitulos: 12 },
@@ -86,33 +120,125 @@ export const BIBLE_BOOKS: BibleBook[] = [
   { id: '66', nome: 'Apocalipse', abrev: 'Ap', testamento: 'NT', capitulos: 22 },
 ];
 
-export async function fetchBibleChapter(bookId: string, chapter: number, version: string = 'acf'): Promise<BibleVerse[]> {
+export const TOTAL_BIBLE_CHAPTERS = 1189;
+
+const bibleCache: Partial<Record<BibleVersionId, Array<{ abbrev?: string; name?: string; chapters: string[][] }>>> = {};
+
+export function findBookByIdOrName(idOrName?: string | null): BibleBook {
+  if (!idOrName) return BIBLE_BOOKS[0];
+  const byId = BIBLE_BOOKS.find((b) => b.id === String(idOrName));
+  if (byId) return byId;
+  const normalized = String(idOrName).toLowerCase().trim();
+  return BIBLE_BOOKS.find((b) => b.nome.toLowerCase() === normalized) || BIBLE_BOOKS[0];
+}
+
+async function loadVersionData(version: BibleVersionId) {
+  if (!bibleCache[version]) {
+    const res = await fetch(`/data/bible_${version}.json`);
+    if (!res.ok) throw new Error(`Falha ao carregar versão ${version.toUpperCase()}`);
+    bibleCache[version] = await res.json();
+  }
+  return bibleCache[version]!;
+}
+
+export async function fetchBibleChapter(
+  bookId: string,
+  chapter: number,
+  version: BibleVersionId = 'ara'
+): Promise<BibleVerse[]> {
   try {
-    // Carrega o JSON local em cache conforme a versão
-    if (!bibleData[version]) {
-      const response = await fetch(`/data/bible_${version}.json`);
-      if (!response.ok) throw new Error('Versão não encontrada');
-      bibleData[version] = await response.json();
-    }
+    const data = await loadVersionData(version);
+    const bookIdx = parseInt(bookId, 10) - 1;
+    const book = data[bookIdx];
+    const versesArr = book?.chapters?.[chapter - 1];
+    if (!Array.isArray(versesArr)) return [];
 
-    // O arquivo é um array de 66 objetos (um para cada livro)
-    // Usamos o bookId (1 a 66) como índice (0 a 65)
-    const bookIdx = parseInt(bookId) - 1;
-    const book = bibleData[version][bookIdx];
-
-    if (!book || !book.chapters[chapter - 1]) {
-      return [];
-    }
-
-    // Converte o array de strings em versículos estruturados
-    return book.chapters[chapter - 1].map((text: string, idx: number) => ({
-      book_id: bookId,
-      chapter: chapter,
-      verse: idx + 1,
-      text: text.trim()
-    }));
+    return versesArr
+      .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+      .map((text, idx) => ({
+        book_id: bookId,
+        chapter,
+        verse: idx + 1,
+        text: text.trim(),
+      }));
   } catch (err) {
-    console.error('Falha ao carregar Bíblia offline:', err);
+    console.error('[Bible] Erro ao carregar capítulo:', err);
     return [];
   }
+}
+
+export async function searchBible(
+  query: string,
+  version: BibleVersionId = 'ara',
+  limit = 40
+): Promise<BibleSearchResult[]> {
+  const clean = query.trim().toLowerCase();
+  if (clean.length < 3) return [];
+
+  const data = await loadVersionData(version);
+  const results: BibleSearchResult[] = [];
+
+  for (let bIdx = 0; bIdx < data.length; bIdx++) {
+    const bookMeta = BIBLE_BOOKS[bIdx];
+    const chapters = data[bIdx]?.chapters || [];
+    for (let cIdx = 0; cIdx < chapters.length; cIdx++) {
+      const verses = chapters[cIdx] || [];
+      for (let vIdx = 0; vIdx < verses.length; vIdx++) {
+        const text = verses[vIdx];
+        if (typeof text === 'string' && text.toLowerCase().includes(clean)) {
+          results.push({
+            bookId: bookMeta.id,
+            bookName: bookMeta.nome,
+            chapter: cIdx + 1,
+            verse: vIdx + 1,
+            text: text.trim(),
+          });
+          if (results.length >= limit) return results;
+        }
+      }
+    }
+  }
+  return results;
+}
+
+const DAILY_VERSES = [
+  { text: 'Lâmpada para os meus pés é a tua palavra e luz para os meus caminhos.', ref: 'Salmos 119:105', bookId: '19', chapter: 119 },
+  { text: 'O Senhor é o meu pastor; nada me faltará.', ref: 'Salmos 23:1', bookId: '19', chapter: 23 },
+  { text: 'Tudo posso naquele que me fortalece.', ref: 'Filipenses 4:13', bookId: '50', chapter: 4 },
+  { text: 'Entrega o teu caminho ao Senhor, confia nele, e o mais ele fará.', ref: 'Salmos 37:5', bookId: '19', chapter: 37 },
+  { text: 'Porque eu bem sei os pensamentos que tenho a vosso respeito, diz o Senhor; pensamentos de paz e não de mal, para vos dar o fim que desejais.', ref: 'Jeremias 29:11', bookId: '24', chapter: 29 },
+  { text: 'Sabemos que todas as coisas cooperam para o bem daqueles que amam a Deus.', ref: 'Romanos 8:28', bookId: '45', chapter: 8 },
+  { text: 'Mas os que esperam no Senhor renovam as suas forças, sobem com asas como águias.', ref: 'Isaías 40:31', bookId: '23', chapter: 40 },
+  { text: 'Não te mandei eu? Sê forte e corajoso; não temas, nem te espantes, porque o Senhor, teu Deus, é contigo por onde quer que andares.', ref: 'Josué 1:9', bookId: '6', chapter: 1 },
+  { text: 'Buscai, pois, em primeiro lugar, o seu reino e a sua justiça, e todas estas coisas vos serão acrescentadas.', ref: 'Mateus 6:33', bookId: '40', chapter: 6 },
+  { text: 'Vinde a mim, todos os que estais cansados e sobrecarregados, e eu vos aliviarei.', ref: 'Mateus 11:28', bookId: '40', chapter: 11 },
+  { text: 'A minha graça te basta, porque o poder se aperfeiçoa na fraqueza.', ref: '2 Coríntios 12:9', bookId: '47', chapter: 12 },
+  { text: 'Confia no Senhor de todo o teu coração e não te estribes no teu próprio entendimento.', ref: 'Provérbios 3:5', bookId: '20', chapter: 3 },
+  { text: 'Alegrai-vos na esperança, sede pacientes na tribulação, na oração, perseverantes.', ref: 'Romanos 12:12', bookId: '45', chapter: 12 },
+  { text: 'Deixo-vos a paz, a minha paz vos dou; não vo-la dou como a dá o mundo. Não se turbe o vosso coração, nem se atemorize.', ref: 'João 14:27', bookId: '43', chapter: 14 },
+  { text: 'O Senhor é a minha luz e a minha salvação; de quem terei medo?', ref: 'Salmos 27:1', bookId: '19', chapter: 27 },
+  { text: 'Porque Deus amou ao mundo de tal maneira que deu o seu Filho unigênito, para que todo o que nele crê não pereça, mas tenha a vida eterna.', ref: 'João 3:16', bookId: '43', chapter: 3 },
+  { text: 'Lançando sobre ele toda a vossa ansiedade, porque ele tem cuidado de vós.', ref: '1 Pedro 5:7', bookId: '60', chapter: 5 },
+  { text: 'O choro pode durar uma noite, mas a alegria vem pela manhã.', ref: 'Salmos 30:5', bookId: '19', chapter: 30 },
+  { text: 'Sede fortes e corajosos, todos vós que esperais no Senhor.', ref: 'Salmos 31:24', bookId: '19', chapter: 31 },
+  { text: 'Não andeis ansiosos de coisa alguma; em tudo, porém, sejam conhecidas, diante de Deus, as vossas petições, pela oração e pela súplica, com ações de graças.', ref: 'Filipenses 4:6', bookId: '50', chapter: 4 },
+  { text: 'As misericórdias do Senhor são a causa de não sermos consumidos; renovam-se cada manhã.', ref: 'Lamentações 3:22-23', bookId: '25', chapter: 3 },
+  { text: 'Portanto, ide, fazei discípulos de todas as nações.', ref: 'Mateus 28:19', bookId: '40', chapter: 28 },
+  { text: 'Eu sou o caminho, e a verdade, e a vida; ninguém vem ao Pai senão por mim.', ref: 'João 14:6', bookId: '43', chapter: 14 },
+  { text: 'A fé é a certeza de coisas que se esperam, a convicção de fatos que se não veem.', ref: 'Hebreus 11:1', bookId: '58', chapter: 11 },
+  { text: 'Deus é o nosso refúgio e fortaleza, socorro bem presente nas tribulações.', ref: 'Salmos 46:1', bookId: '19', chapter: 46 },
+  { text: 'O fruto do Espírito é: amor, alegria, paz, longanimidade, benignidade, bondade, fidelidade, mansidão, domínio próprio.', ref: 'Gálatas 5:22-23', bookId: '48', chapter: 5 },
+  { text: 'Permanecei em mim, e eu permanecerei em vós.', ref: 'João 15:4', bookId: '43', chapter: 15 },
+  { text: 'Aquele que começou boa obra em vós há de completá-la até ao Dia de Cristo Jesus.', ref: 'Filipenses 1:6', bookId: '50', chapter: 1 },
+  { text: 'Porque onde estiverem dois ou três reunidos em meu nome, ali estou no meio deles.', ref: 'Mateus 18:20', bookId: '40', chapter: 18 },
+  { text: 'A palavra de Deus é viva, e eficaz, e mais cortante do que qualquer espada de dois gumes.', ref: 'Hebreus 4:12', bookId: '58', chapter: 4 },
+  { text: 'Bendize, ó minha alma, ao Senhor, e não te esqueças de nem um só de seus benefícios.', ref: 'Salmos 103:2', bookId: '19', chapter: 103 },
+];
+
+export function getDailyVerse() {
+  const now = new Date();
+  const startOfYear = new Date(now.getFullYear(), 0, 0);
+  const diff = now.getTime() - startOfYear.getTime();
+  const dayOfYear = Math.floor(diff / (1000 * 60 * 60 * 24));
+  return DAILY_VERSES[dayOfYear % DAILY_VERSES.length];
 }
