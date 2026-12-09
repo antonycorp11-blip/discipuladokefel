@@ -35,6 +35,8 @@ export interface KefelProfile {
   role: KefelRole;
   celula_id?: string | null;
   telefone?: string | null;
+  data_nascimento?: string | null;
+  batizado?: boolean;
   tempo_leitura_total: number;
   avatar_url?: string | null;
   bible_progress?: string[] | null;
@@ -59,6 +61,31 @@ export interface KefelCelula {
   meta_culto?: number;
   meta_evento?: number;
   lider?: { id: string; nome: string; avatar_url?: string | null } | null;
+}
+
+export interface KefelLiderConvite {
+  id: string;
+  token: string;
+  nome: string;
+  celula_id?: string | null;
+  criado_por?: string | null;
+  usado: boolean;
+  usado_por?: string | null;
+  usado_em?: string | null;
+  created_at: string;
+  kefel_celulas?: { id: string; nome: string; dia_semana?: string; imagem_url?: string | null } | null;
+}
+
+export interface KefelMembroConvite {
+  id: string;
+  celula_id: string;
+  nome: string;
+  data_nascimento?: string | null;
+  batizado: boolean;
+  cadastrado_por?: string | null;
+  claimed_by?: string | null;
+  claimed_at?: string | null;
+  created_at: string;
 }
 
 export interface KefelEvento {

@@ -163,7 +163,7 @@ export function PrayerWall() {
 
         <button
           onClick={() => setShowComposer((v) => !v)}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm shadow-sm active:scale-95 transition-all shrink-0"
+          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl btn-premium font-bold text-sm shrink-0"
         >
           {showComposer ? <X size={17} /> : <Plus size={17} />}
           <span>{showComposer ? "Fechar" : "Pedir Oração"}</span>
@@ -178,7 +178,7 @@ export function PrayerWall() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
             onSubmit={handleSubmitPrayer}
-            className="rounded-2xl bg-white dark:bg-[#111827] border border-indigo-200 dark:border-indigo-500/30 p-5 shadow-sm space-y-4"
+            className="card-premium rounded-3xl p-5 sm:p-6 space-y-4"
           >
             <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400">
               <Sparkles size={16} />
@@ -259,7 +259,7 @@ export function PrayerWall() {
             return (
               <div
                 key={item.id}
-                className="rounded-2xl bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/10 p-5 shadow-sm space-y-3.5"
+                className="card-premium rounded-3xl p-5 space-y-3.5"
               >
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">

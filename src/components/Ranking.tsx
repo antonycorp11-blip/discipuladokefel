@@ -213,7 +213,7 @@ export function Ranking() {
       </div>
 
       {/* Sua Posição Banner */}
-      <div className="rounded-2xl bg-gradient-to-r from-[#1B3B6B] to-[#264F8C] text-white p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="hero-celestial rounded-[2rem] text-white p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <p className="text-xs text-blue-200 font-medium">Sua posição ({period})</p>
           <div className="flex items-baseline gap-2.5 mt-1">
@@ -318,10 +318,10 @@ export function Ranking() {
                     <Link
                       key={entry.id}
                       to={`/perfil/${entry.id}`}
-                      className={`rounded-2xl bg-white dark:bg-[#111827] border p-3.5 sm:p-4 flex flex-col items-center text-center shadow-sm transition-transform hover:-translate-y-0.5 ${
+                      className={`card-premium rounded-3xl p-3.5 sm:p-4 flex flex-col items-center text-center transition-transform hover:-translate-y-1 ${
                         isFirst
-                          ? "border-amber-300 dark:border-amber-500/40 ring-2 ring-amber-400/20 py-5"
-                          : "border-slate-200/80 dark:border-white/10"
+                          ? "ring-2 ring-amber-400/50 py-5"
+                          : ""
                       }`}
                     >
                       <div
@@ -366,10 +366,10 @@ export function Ranking() {
                   <motion.div layout key={entry.id}>
                     <Link
                       to={`/perfil/${entry.id}`}
-                      className={`flex items-center gap-3.5 p-3.5 rounded-2xl border transition-colors ${
+                      className={`card-premium flex items-center gap-3.5 p-4 rounded-2xl transition-all ${
                         isMe
-                          ? "bg-blue-50/70 dark:bg-blue-500/10 border-blue-200 dark:border-blue-500/30"
-                          : "bg-white dark:bg-[#111827] border-slate-200/80 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20"
+                          ? "ring-2 ring-blue-500/40"
+                          : "hover:scale-[1.005]"
                       }`}
                     >
                       <span className="w-7 text-center text-xs font-bold text-slate-500 dark:text-slate-400 shrink-0">

@@ -1,12 +1,14 @@
 import { useSearchParams } from "react-router-dom";
-import { FileText, BarChart3, Users, UserCog } from "lucide-react";
+import { FileText, BarChart3, Users, UserCog, ShieldCheck, UserPlus } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { AdminReports } from "./AdminReports";
 import { Analytics } from "./Analytics";
 import { CellManagement } from "./CellManagement";
 import { UserManagement } from "./UserManagement";
+import { LeaderInvitesPanel } from "./LeaderInvitesPanel";
+import { MemberPreRegisterPanel } from "./MemberPreRegisterPanel";
 
-type HubTab = "relatorios" | "analise" | "celulas" | "usuarios";
+type HubTab = "lideres" | "membros" | "celulas" | "relatorios" | "analise" | "usuarios";
 
 export function ManagementHub() {
   const { user } = useAuth();
@@ -23,32 +25,38 @@ export function ManagementHub() {
   }
 
   const tabs: Array<{ id: HubTab; label: string; icon: any; masterOnly?: boolean }> = [
+    { id: "lideres", label: "Líderes", icon: ShieldCheck, masterOnly: true },
+    { id: "membros", label: "Cadastrar Membros", icon: UserPlus },
+    { id: "celulas", label: isMaster ? "Células" : "Minha Célula", icon: Users },
     { id: "relatorios", label: "Relatórios", icon: FileText },
     { id: "analise", label: "Indicadores", icon: BarChart3, masterOnly: true },
-    { id: "celulas", label: "Células", icon: Users },
     { id: "usuarios", label: "Usuários", icon: UserCog, masterOnly: true },
   ];
 
   const allowedTabs = tabs.filter((t) => !t.masterOnly || isMaster);
-  const requestedTab = (searchParams.get("tab") || "relatorios") as HubTab;
+  const defaultTab: HubTab = isMaster ? "lideres" : "membros";
+  const requestedTab = (searchParams.get("tab") || defaultTab) as HubTab;
   const activeTab: HubTab = allowedTabs.some((t) => t.id === requestedTab)
     ? requestedTab
-    : "relatorios";
+    : defaultTab;
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-5 pb-10 space-y-6">
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-6 pb-10 space-y-6">
       <div>
-        <h1 className="font-heading text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+        <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-amber-600 dark:text-amber-400">
+          {isMaster ? "Administração Geral" : "Área do Líder"}
+        </p>
+        <h1 className="font-heading text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight mt-0.5">
           Painel de Gestão
         </h1>
-        <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
           {isMaster
-            ? "Relatórios unificados, indicadores de crescimento, células e usuários."
-            : "Envie os relatórios da sua célula e acompanhe seus membros."}
+            ? "Crie células, convide líderes com link exclusivo, cadastre membros e acompanhe relatórios."
+            : "Cadastre os membros da sua célula, envie o link de 1º acesso e registre relatórios."}
         </p>
       </div>
 
-      {/* Tabs */}
+      {/* Tabs Premium */}
       <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
         {allowedTabs.map((t) => {
           const Icon = t.icon;
@@ -57,10 +65,10 @@ export function ManagementHub() {
             <button
               key={t.id}
               onClick={() => setSearchParams({ tab: t.id }, { replace: true })}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition-all shrink-0 ${
+              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all shrink-0 ${
                 active
-                  ? "bg-[#1B3B6B] text-white shadow-sm"
-                  : "bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:border-slate-300"
+                  ? "btn-premium text-white"
+                  : "card-premium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
               <Icon size={15} />
@@ -71,9 +79,11 @@ export function ManagementHub() {
       </div>
 
       <div>
+        {activeTab === "lideres" && isMaster && <LeaderInvitesPanel />}
+        {activeTab === "membros" && <MemberPreRegisterPanel />}
+        {activeTab === "celulas" && <CellManagement embedded />}
         {activeTab === "relatorios" && <AdminReports embedded />}
         {activeTab === "analise" && isMaster && <Analytics embedded />}
-        {activeTab === "celulas" && <CellManagement embedded />}
         {activeTab === "usuarios" && isMaster && <UserManagement embedded />}
       </div>
     </div>

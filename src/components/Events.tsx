@@ -331,7 +331,7 @@ export default function Events() {
               resetForm();
               setShowForm(true);
             }}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#1B3B6B] hover:bg-[#152f57] text-white font-semibold text-sm shadow-sm active:scale-95 transition-all shrink-0"
+            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl btn-premium font-bold text-sm shrink-0"
           >
             <Plus size={17} />
             <span>Novo Evento</span>
@@ -388,7 +388,7 @@ export default function Events() {
               <div
                 id={`event-${event.id}`}
                 key={event.id}
-                className="rounded-3xl bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/10 overflow-hidden shadow-sm flex flex-col"
+                className="card-premium rounded-[1.75rem] overflow-hidden flex flex-col"
               >
                 {/* Banner */}
                 <div className="relative h-44 bg-slate-100 dark:bg-white/5 overflow-hidden">

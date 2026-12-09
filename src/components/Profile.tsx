@@ -288,7 +288,7 @@ export function Profile() {
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-5 pb-10 space-y-6">
       {/* Hero Card */}
-      <div className="rounded-3xl bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/10 p-6 shadow-sm">
+      <div className="card-premium rounded-[2rem] p-6">
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
             <div className="relative shrink-0">
@@ -376,7 +376,7 @@ export function Profile() {
       {isOwnProfile && isLeaderOrMaster && (
         <Link
           to="/gestao"
-          className="rounded-2xl bg-[#1B3B6B] text-white p-4 sm:p-5 flex items-center justify-between shadow-sm hover:bg-[#152f57] transition-colors"
+          className="hero-celestial rounded-[1.75rem] text-white p-5 flex items-center justify-between hover:scale-[1.01] transition-transform"
         >
           <div className="flex items-center gap-3.5">
             <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center">
@@ -393,7 +393,7 @@ export function Profile() {
       )}
 
       {/* Selos e Conquistas */}
-      <section className="rounded-3xl bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/10 p-6 shadow-sm space-y-4">
+      <section className="card-premium rounded-[1.75rem] p-6 space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="font-heading text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <Award size={18} className="text-amber-500" />
@@ -480,7 +480,7 @@ export function Profile() {
       </section>
 
       {/* Versículos Salvos */}
-      <section className="rounded-3xl bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/10 p-6 shadow-sm space-y-4">
+      <section className="card-premium rounded-[1.75rem] p-6 space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="font-heading text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <Bookmark size={18} className="text-[#1B3B6B] dark:text-blue-400" />
@@ -546,7 +546,7 @@ export function Profile() {
 
       {/* Ações da Conta */}
       {isOwnProfile && (
-        <div className="rounded-3xl bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/10 overflow-hidden shadow-sm">
+        <div className="card-premium rounded-[1.75rem] overflow-hidden">
           <button
             onClick={toggleDark}
             className="w-full px-6 py-4 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-white/5 border-b border-slate-100 dark:border-white/5 transition-colors"

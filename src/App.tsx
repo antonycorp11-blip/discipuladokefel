@@ -18,14 +18,17 @@ import { Login } from "./components/Login";
 import { Onboarding } from "./components/Onboarding";
 import { ManagementHub } from "./components/ManagementHub";
 import { ReportFill } from "./components/ReportFill";
+import { LeaderInviteAccept } from "./components/LeaderInviteAccept";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { DarkModeProvider } from "./context/DarkModeContext";
 import { supabase } from "./lib/supabase";
 
 function LoadingScreen() {
   return (
-    <div className="min-h-dvh bg-slate-50 dark:bg-[#090D16] flex flex-col items-center justify-center gap-4">
-      <img src="/logo.png" alt="Kefel" className="w-20 h-20 object-contain animate-pulse" />
+    <div className="min-h-dvh bg-ambient flex flex-col items-center justify-center gap-4">
+      <div className="w-20 h-20 rounded-3xl hero-celestial p-3.5 flex items-center justify-center animate-pulse">
+        <img src="/logo.png" alt="Kefel" className="w-full h-full object-contain brightness-0 invert" />
+      </div>
       <p className="text-slate-400 text-sm font-medium">Carregando...</p>
     </div>
   );
@@ -49,11 +52,19 @@ function AppRoutes() {
 
   if (loading) return <LoadingScreen />;
 
-  // Rota pública de preenchimento rápido de relatório
+  // Rotas públicas especiais
   if (location.pathname.startsWith("/relatorio/")) {
     return (
       <Routes>
         <Route path="/relatorio/:tipo" element={<ReportFill />} />
+      </Routes>
+    );
+  }
+
+  if (location.pathname.startsWith("/convite-lider/")) {
+    return (
+      <Routes>
+        <Route path="/convite-lider/:token" element={<LeaderInviteAccept />} />
       </Routes>
     );
   }
@@ -70,7 +81,6 @@ function AppRoutes() {
     );
   }
 
-  // Se o membro ainda não escolheu célula, mostra Onboarding (com opção de escolher depois)
   if (!user.celula_id && user.role !== "master" && !skippedOnboarding) {
     return <Onboarding onSkip={() => setSkippedOnboarding(true)} />;
   }
@@ -88,7 +98,7 @@ function AppRoutes() {
         <Route path="/perfil/:id" element={<Profile />} />
         <Route path="/gestao" element={<ManagementHub />} />
 
-        {/* Redirecionamento de rotas antigas para o Painel de Gestão unificado */}
+        {/* Redirecionamento de rotas antigas */}
         <Route path="/relatorios" element={<Navigate to="/gestao?tab=relatorios" replace />} />
         <Route path="/admin-relatorios" element={<Navigate to="/gestao?tab=relatorios" replace />} />
         <Route path="/admin-analise" element={<Navigate to="/gestao?tab=analise" replace />} />
