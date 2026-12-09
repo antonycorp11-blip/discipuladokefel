@@ -330,18 +330,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       lastUpdateRef.current = now;
 
       try {
-        // Busca total atual do banco para evitar corrida entre abas
+        // Busca total e streak atuais do banco
         const { data: latest } = await supabase
           .from("kefel_profiles")
-          .select("tempo_leitura_total")
+          .select("tempo_leitura_total, streak_days, last_reading_date")
           .eq("id", currentUser.id)
           .maybeSingle();
 
         const baseTotal = latest?.tempo_leitura_total ?? currentUser.tempo_leitura_total ?? 0;
         const nextTotal = baseTotal + seconds;
 
+        // Calcula ofensiva (dias seguidos de leitura)
+        const nowDate = new Date();
+        const todayStr = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, "0")}-${String(nowDate.getDate()).padStart(2, "0")}`;
+        const yest = new Date(nowDate);
+        yest.setDate(nowDate.getDate() - 1);
+        const yestStr = `${yest.getFullYear()}-${String(yest.getMonth() + 1).padStart(2, "0")}-${String(yest.getDate()).padStart(2, "0")}`;
+
+        const prevDate = latest?.last_reading_date ?? currentUser.last_reading_date;
+        const prevStreak = latest?.streak_days ?? currentUser.streak_days ?? 0;
+        let nextStreak = prevStreak;
+        if (prevDate === todayStr) {
+          nextStreak = Math.max(prevStreak, 1);
+        } else if (prevDate === yestStr) {
+          nextStreak = prevStreak + 1;
+        } else {
+          nextStreak = 1;
+        }
+
         const updatePayload: Record<string, any> = {
           tempo_leitura_total: nextTotal,
+          streak_days: nextStreak,
+          last_reading_date: todayStr,
         };
 
         if (bookId) {
@@ -358,6 +378,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             ? {
                 ...prev,
                 tempo_leitura_total: nextTotal,
+                streak_days: nextStreak,
+                last_reading_date: todayStr,
                 ...(bookId ? { last_bible_reading: updatePayload.last_bible_reading } : {}),
               }
             : prev

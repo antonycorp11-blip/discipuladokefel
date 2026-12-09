@@ -42,6 +42,9 @@ export interface KefelProfile {
   bible_progress?: string[] | null;
   last_bible_reading?: LastBibleReading | null;
   reading_achievements?: string[] | null;
+  reading_plans?: Record<string, number[]> | null;
+  streak_days?: number;
+  last_reading_date?: string | null;
   push_token?: string | null;
   cultos_presenca?: number;
   celulas_presenca?: number;
@@ -118,8 +121,49 @@ export interface KefelOracao {
   id: string;
   user_id: string;
   texto: string;
+  respondida?: boolean;
+  testemunho?: string | null;
+  respondida_em?: string | null;
   created_at: string;
   profile?: { nome: string; avatar_url?: string | null } | null;
+}
+
+export interface KefelDevocional {
+  id: string;
+  titulo: string;
+  conteudo: string;
+  referencia?: string | null;
+  book_id?: string | null;
+  capitulo?: number | null;
+  audio_url?: string | null;
+  data_publicacao: string;
+  criado_por?: string | null;
+  created_at: string;
+}
+
+export interface KefelEstudo {
+  id: string;
+  titulo: string;
+  semana_label?: string | null;
+  referencia?: string | null;
+  book_id?: string | null;
+  capitulo?: number | null;
+  resumo: string;
+  perguntas: string[];
+  aviso?: string | null;
+  ativo: boolean;
+  criado_por?: string | null;
+  created_at: string;
+}
+
+export interface KefelCultoCheckin {
+  id: string;
+  codigo: string;
+  titulo: string;
+  ativo: boolean;
+  expira_em?: string | null;
+  criado_por?: string | null;
+  created_at: string;
 }
 
 export interface KefelRelatorio {

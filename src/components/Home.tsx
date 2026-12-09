@@ -19,17 +19,63 @@ import {
   QrCode,
   AlertCircle,
   Copy,
+  Flame,
+  BookHeart,
+  FileText,
+  Cake,
+  MessageCircle,
+  Headphones,
+  ChevronDown,
+  ChevronUp,
+  Check,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { useAuth } from "@/context/AuthContext";
-import { supabase, type KefelEvento, type KefelOracao } from "@/lib/supabase";
+import {
+  supabase,
+  type KefelEvento,
+  type KefelOracao,
+  type KefelDevocional,
+  type KefelEstudo,
+} from "@/lib/supabase";
 import { findBookByIdOrName, getDailyVerse, TOTAL_BIBLE_CHAPTERS } from "@/data/bible";
+import { VerseStoryGenerator } from "./VerseStoryGenerator";
 
 interface MiniRankItem {
   id: string;
   nome: string;
   avatar_url?: string | null;
   segundos: number;
+}
+
+interface BirthdayItem {
+  key: string;
+  nome: string;
+  label: string;
+  isToday: boolean;
+  diffDays: number;
+  telefone?: string | null;
+}
+
+function getUpcomingBirthday(dateStr?: string | null) {
+  if (!dateStr) return null;
+  const parts = dateStr.split("-");
+  if (parts.length !== 3) return null;
+  const month = parseInt(parts[1], 10);
+  const day = parseInt(parts[2], 10);
+  if (isNaN(month) || isNaN(day)) return null;
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const nextBday = new Date(now.getFullYear(), month - 1, day);
+  nextBday.setHours(0, 0, 0, 0);
+  if (nextBday < todayStart) nextBday.setFullYear(now.getFullYear() + 1);
+  const diffDays = Math.round((nextBday.getTime() - todayStart.getTime()) / (1000 * 60 * 60 * 24));
+  if (diffDays > 7) return null;
+  return {
+    diffDays,
+    isToday: diffDays === 0,
+    label: `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")}`,
+  };
 }
 
 function getSundayStartISO() {
@@ -69,6 +115,13 @@ export function Home() {
   const [claiming, setClaiming] = useState(false);
   const [canClaimCulto, setCanClaimCulto] = useState(false);
   const [dailyFavorited, setDailyFavorited] = useState(false);
+  const [showStoryModal, setShowStoryModal] = useState(false);
+
+  const [latestDevocional, setLatestDevocional] = useState<KefelDevocional | null>(null);
+  const [activeEstudo, setActiveEstudo] = useState<KefelEstudo | null>(null);
+  const [estudoExpanded, setEstudoExpanded] = useState(false);
+  const [checkedQuestions, setCheckedQuestions] = useState<number[]>([]);
+  const [upcomingBirthdays, setUpcomingBirthdays] = useState<BirthdayItem[]>([]);
 
   // Janela real do selo de culto: Domingo >= 18h até Segunda 23h59
   useEffect(() => {
@@ -100,36 +153,84 @@ export function Home() {
     const nowIso = new Date().toISOString();
     const sundayIso = getSundayStartISO();
 
-    const [eventsRes, inscRes, prayersRes, logsRes, profilesRes] = await Promise.all([
-      supabase
-        .from("kefel_eventos")
-        .select("*")
-        .gte("data_hora", nowIso)
-        .order("data_hora", { ascending: true })
-        .limit(3),
-      supabase.from("kefel_eventos_inscritos").select("evento_id").eq("user_id", user.id),
-      supabase
-        .from("kefel_oracao")
-        .select("id, user_id, texto, created_at")
-        .order("created_at", { ascending: false })
-        .limit(3),
-      supabase
-        .from("kefel_leitura_logs")
-        .select("user_id, tempo_segundos")
-        .gte("created_at", sundayIso),
-      supabase.from("kefel_profiles").select("id, nome, avatar_url, tempo_leitura_total"),
-    ]);
+    const [eventsRes, inscRes, prayersRes, logsRes, profilesRes, devRes, estRes, invRes] =
+      await Promise.all([
+        supabase
+          .from("kefel_eventos")
+          .select("*")
+          .gte("data_hora", nowIso)
+          .order("data_hora", { ascending: true })
+          .limit(3),
+        supabase.from("kefel_eventos_inscritos").select("evento_id").eq("user_id", user.id),
+        supabase
+          .from("kefel_oracao")
+          .select("id, user_id, texto, created_at")
+          .order("created_at", { ascending: false })
+          .limit(3),
+        supabase
+          .from("kefel_leitura_logs")
+          .select("user_id, tempo_segundos")
+          .gte("created_at", sundayIso),
+        supabase
+          .from("kefel_profiles")
+          .select("id, nome, avatar_url, tempo_leitura_total, data_nascimento, telefone"),
+        supabase
+          .from("kefel_devocionais")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .limit(1),
+        supabase
+          .from("kefel_estudos")
+          .select("*")
+          .eq("ativo", true)
+          .order("created_at", { ascending: false })
+          .limit(1),
+        supabase
+          .from("kefel_membros_convites")
+          .select("id, nome, data_nascimento")
+          .is("claimed_by", null),
+      ]);
 
     setUpcomingEvents((eventsRes.data || []) as KefelEvento[]);
     setInscribedIds((inscRes.data || []).map((i: any) => i.evento_id));
+    setLatestDevocional(((devRes.data || [])[0] as KefelDevocional) || null);
+    setActiveEstudo(((estRes.data || [])[0] as KefelEstudo) || null);
 
     const profiles = (profilesRes.data || []) as Array<{
       id: string;
       nome: string;
       avatar_url?: string | null;
       tempo_leitura_total?: number;
+      data_nascimento?: string | null;
+      telefone?: string | null;
     }>;
     const profileMap = new Map(profiles.map((p) => [p.id, p]));
+
+    const bdays: BirthdayItem[] = [];
+    profiles.forEach((p) => {
+      const meta = getUpcomingBirthday(p.data_nascimento);
+      if (meta) {
+        bdays.push({
+          key: `p-${p.id}`,
+          nome: p.nome,
+          telefone: p.telefone,
+          ...meta,
+        });
+      }
+    });
+    ((invRes.data || []) as any[]).forEach((inv) => {
+      const meta = getUpcomingBirthday(inv.data_nascimento);
+      if (meta) {
+        bdays.push({
+          key: `i-${inv.id}`,
+          nome: inv.nome,
+          telefone: null,
+          ...meta,
+        });
+      }
+    });
+    bdays.sort((a, b) => a.diffDays - b.diffDays);
+    setUpcomingBirthdays(bdays.slice(0, 5));
 
     setRecentPrayers(
       (prayersRes.data || []).map((o: any) => ({
@@ -286,6 +387,17 @@ export function Home() {
 
         <div className="flex items-center gap-2.5 flex-wrap">
           <Link
+            to="/biblia?tab=planos"
+            className="card-premium inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl text-xs font-bold text-slate-800 dark:text-slate-100 hover:scale-[1.02] transition-transform"
+            title="Dias seguidos lendo a Bíblia"
+          >
+            <Flame size={15} className="text-amber-500 fill-amber-500/30" />
+            <span>
+              {user?.streak_days || 0} {(user?.streak_days || 0) === 1 ? "dia" : "dias"}
+            </span>
+          </Link>
+
+          <Link
             to="/ranking"
             className="card-premium inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold text-slate-800 dark:text-slate-100 hover:scale-[1.02] transition-transform"
           >
@@ -369,6 +481,14 @@ export function Home() {
             </button>
 
             <div className="flex items-center gap-2">
+              <button
+                onClick={() => setShowStoryModal(true)}
+                aria-label="Criar cartão para Story"
+                className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-amber-400/20 border border-amber-300/35 hover:bg-amber-400/30 text-amber-200 text-xs font-bold transition-colors"
+              >
+                <Sparkles size={14} />
+                <span className="hidden sm:inline">Story</span>
+              </button>
               <button
                 onClick={handleFavoriteDailyVerse}
                 aria-label="Favoritar versículo"
@@ -508,6 +628,242 @@ export function Home() {
           </div>
         </div>
       </div>
+
+      {/* Aniversariantes da Semana */}
+      {upcomingBirthdays.length > 0 && (
+        <section className="card-premium rounded-[1.75rem] p-5 sm:p-6 border border-pink-500/15 bg-gradient-to-r from-pink-500/[0.04] via-amber-500/[0.04] to-transparent">
+          <div className="flex items-center justify-between gap-2 mb-3.5">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-pink-500/15 text-pink-600 dark:text-pink-400 flex items-center justify-center">
+                <Cake size={16} />
+              </div>
+              <div>
+                <h2 className="font-heading text-sm font-extrabold text-slate-900 dark:text-white">
+                  Aniversariantes da Semana
+                </h2>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Envie uma palavra de bênção para quem celebra vida!
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2.5">
+            {upcomingBirthdays.map((b) => {
+              const firstName = b.nome.split(" ")[0];
+              const phoneDigits = (b.telefone || "").replace(/\D/g, "");
+              const waUrl = phoneDigits
+                ? `https://wa.me/${phoneDigits.startsWith("55") ? phoneDigits : `55${phoneDigits}`}?text=${encodeURIComponent(
+                    `Feliz aniversário, ${firstName}! 🎉 Que Deus abençoe muito a sua vida nesse novo ciclo! Um abraço da família Kefel!`
+                  )}`
+                : null;
+
+              return (
+                <div
+                  key={b.key}
+                  className={`inline-flex items-center gap-2.5 px-3.5 py-2 rounded-2xl border text-xs ${
+                    b.isToday
+                      ? "bg-amber-500/15 border-amber-500/35 text-amber-900 dark:text-amber-200 font-bold"
+                      : "bg-slate-100/80 dark:bg-white/5 border-slate-200/70 dark:border-white/10 text-slate-700 dark:text-slate-200 font-semibold"
+                  }`}
+                >
+                  <span>{b.nome}</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                      b.isToday
+                        ? "bg-amber-500 text-white"
+                        : "bg-pink-500/15 text-pink-600 dark:text-pink-300"
+                    }`}
+                  >
+                    {b.isToday ? "HOJE 🎉" : b.label}
+                  </span>
+                  {waUrl && (
+                    <a
+                      href={waUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      title={`Parabenizar ${firstName} no WhatsApp`}
+                      className="p-1 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/25 transition-colors"
+                    >
+                      <MessageCircle size={13} />
+                    </a>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Devocional Diário & Estudo da Célula (exibidos quando houver publicação ativa) */}
+      {(latestDevocional || activeEstudo) && (
+        <div
+          className={`grid grid-cols-1 ${
+            latestDevocional && activeEstudo ? "lg:grid-cols-2" : ""
+          } gap-5`}
+        >
+          {latestDevocional && (
+            <section className="card-premium rounded-[1.75rem] p-5 sm:p-6 flex flex-col justify-between space-y-4">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+                      <BookHeart size={16} />
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                        Devocional do Dia
+                      </p>
+                      <h2 className="font-heading text-base font-extrabold text-slate-900 dark:text-white leading-tight">
+                        {latestDevocional.titulo}
+                      </h2>
+                    </div>
+                  </div>
+                  {latestDevocional.audio_url && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/12 text-amber-700 dark:text-amber-300 text-[10px] font-bold shrink-0">
+                      <Headphones size={12} /> Áudio
+                    </span>
+                  )}
+                </div>
+
+                {latestDevocional.audio_url && (
+                  <audio
+                    controls
+                    preload="metadata"
+                    src={latestDevocional.audio_url}
+                    className="w-full h-10 rounded-xl"
+                  />
+                )}
+
+                <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+                  {latestDevocional.conteudo}
+                </p>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-200/70 dark:border-white/10">
+                <p className="text-[11px] text-slate-400">
+                  {latestDevocional.referencia || "Palavra Pastoral"}
+                  {latestDevocional.data_publicacao
+                    ? ` · ${new Date(`${latestDevocional.data_publicacao}T12:00:00`).toLocaleDateString("pt-BR")}`
+                    : ""}
+                </p>
+                {latestDevocional.book_id && latestDevocional.capitulo && (
+                  <button
+                    onClick={() =>
+                      navigate(
+                        `/biblia?book=${latestDevocional.book_id}&chapter=${latestDevocional.capitulo}`
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1B3B6B] dark:text-blue-400 hover:underline shrink-0"
+                  >
+                    <BookOpen size={13} /> Ler passagem
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
+
+          {activeEstudo && (
+            <section className="card-premium rounded-[1.75rem] p-5 sm:p-6 flex flex-col justify-between space-y-4">
+              <div className="space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-xl bg-blue-500/12 text-[#1B3B6B] dark:text-blue-400 flex items-center justify-center shrink-0">
+                      <FileText size={16} />
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-[#1B3B6B] dark:text-blue-400">
+                        Palavra da Célula {activeEstudo.semana_label ? `· ${activeEstudo.semana_label}` : ""}
+                      </p>
+                      <h2 className="font-heading text-base font-extrabold text-slate-900 dark:text-white leading-tight">
+                        {activeEstudo.titulo}
+                      </h2>
+                    </div>
+                  </div>
+                </div>
+
+                {activeEstudo.referencia && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 dark:bg-white/10 text-xs font-bold text-slate-700 dark:text-slate-200">
+                    <BookOpen size={12} /> {activeEstudo.referencia}
+                  </span>
+                )}
+
+                <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+                  {activeEstudo.resumo}
+                </p>
+
+                {Array.isArray(activeEstudo.perguntas) && activeEstudo.perguntas.length > 0 && (
+                  <div className="pt-1">
+                    <button
+                      onClick={() => setEstudoExpanded((v) => !v)}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1B3B6B] dark:text-blue-400 hover:underline"
+                    >
+                      {estudoExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                      {estudoExpanded
+                        ? "Ocultar perguntas da célula"
+                        : `Ver ${activeEstudo.perguntas.length} perguntas para discussão`}
+                    </button>
+
+                    {estudoExpanded && (
+                      <div className="mt-3 space-y-2">
+                        {activeEstudo.perguntas.map((q, idx) => {
+                          const done = checkedQuestions.includes(idx);
+                          return (
+                            <button
+                              key={idx}
+                              onClick={() =>
+                                setCheckedQuestions((prev) =>
+                                  prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx]
+                                )
+                              }
+                              className={`w-full text-left flex items-start gap-2.5 p-2.5 rounded-xl border transition-colors ${
+                                done
+                                  ? "bg-emerald-500/10 border-emerald-500/25 text-slate-500 dark:text-slate-400 line-through"
+                                  : "bg-slate-100/70 dark:bg-white/5 border-transparent text-slate-700 dark:text-slate-200"
+                              }`}
+                            >
+                              <span
+                                className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 mt-0.5 text-[11px] font-bold ${
+                                  done
+                                    ? "bg-emerald-500 text-white"
+                                    : "bg-[#1B3B6B]/15 text-[#1B3B6B] dark:bg-blue-500/20 dark:text-blue-300"
+                                }`}
+                              >
+                                {done ? <Check size={12} /> : idx + 1}
+                              </span>
+                              <span className="text-xs leading-relaxed">{q}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {activeEstudo.aviso && (
+                  <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-800 dark:text-amber-200">
+                    <span className="font-bold">Aviso da semana: </span>
+                    {activeEstudo.aviso}
+                  </div>
+                )}
+              </div>
+
+              {activeEstudo.book_id && activeEstudo.capitulo && (
+                <div className="pt-3 border-t border-slate-200/70 dark:border-white/10 flex justify-end">
+                  <button
+                    onClick={() =>
+                      navigate(`/biblia?book=${activeEstudo.book_id}&chapter=${activeEstudo.capitulo}`)
+                    }
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1B3B6B] dark:text-blue-400 hover:underline"
+                  >
+                    <BookOpen size={13} /> Abrir texto base na Bíblia
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+      )}
 
       {/* Bottom Grid: Eventos + Oração */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -733,6 +1089,13 @@ export function Home() {
           </div>
         )}
       </AnimatePresence>
+      {/* Cartão de Versículo para Stories */}
+      <VerseStoryGenerator
+        open={showStoryModal}
+        onClose={() => setShowStoryModal(false)}
+        verseText={dailyVerse.text}
+        reference={dailyVerse.ref}
+      />
     </div>
   );
 }

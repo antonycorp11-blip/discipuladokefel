@@ -19,6 +19,7 @@ import { Onboarding } from "./components/Onboarding";
 import { ManagementHub } from "./components/ManagementHub";
 import { ReportFill } from "./components/ReportFill";
 import { LeaderInviteAccept } from "./components/LeaderInviteAccept";
+import { CultoCheckinAccept } from "./components/CultoCheckinAccept";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { DarkModeProvider } from "./context/DarkModeContext";
 import { supabase } from "./lib/supabase";
@@ -81,12 +82,18 @@ function AppRoutes() {
     );
   }
 
-  if (!user.celula_id && user.role !== "master" && !skippedOnboarding) {
+  if (
+    !user.celula_id &&
+    user.role !== "master" &&
+    !skippedOnboarding &&
+    !location.pathname.startsWith("/checkin-culto/")
+  ) {
     return <Onboarding onSkip={() => setSkippedOnboarding(true)} />;
   }
 
   return (
     <Routes>
+      <Route path="/checkin-culto/:codigo" element={<CultoCheckinAccept />} />
       <Route element={<Layout />}>
         <Route path="/" element={<Home />} />
         <Route path="/biblia" element={<BibleReader />} />

@@ -14,7 +14,12 @@ import {
   BookOpen,
   Share2,
   Trophy,
+  Flame,
+  Sparkles,
+  ListChecks,
 } from "lucide-react";
+import { ReadingPlansPanel } from "./ReadingPlansPanel";
+import { VerseStoryGenerator } from "./VerseStoryGenerator";
 import {
   BIBLE_BOOKS,
   BIBLE_VERSIONS,
@@ -83,6 +88,10 @@ export default function BibleReader() {
 
   const [verses, setVerses] = useState<BibleVerse[]>([]);
   const [loading, setLoading] = useState(true);
+  const [readerView, setReaderView] = useState<"read" | "plans">(() =>
+    searchParams.get("tab") === "planos" ? "plans" : "read"
+  );
+  const [storyModal, setStoryModal] = useState<{ text: string; ref: string } | null>(null);
 
   // Modais e seletores
   const [showSelector, setShowSelector] = useState(false);
@@ -110,17 +119,22 @@ export default function BibleReader() {
   const bookRef = useRef(selectedBook);
   const chapterRef = useRef(chapter);
   const versionRef = useRef(version);
+  const readerViewRef = useRef(readerView);
   const readerScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     bookRef.current = selectedBook;
     chapterRef.current = chapter;
     versionRef.current = version;
-  }, [selectedBook, chapter, version]);
+    readerViewRef.current = readerView;
+  }, [selectedBook, chapter, version, readerView]);
 
   // Limpa query params após leitura inicial
   useEffect(() => {
-    if (searchParams.get("book") || searchParams.get("chapter")) {
+    if (searchParams.get("tab") === "planos") {
+      setReaderView("plans");
+    }
+    if (searchParams.get("book") || searchParams.get("chapter") || searchParams.get("tab")) {
       setSearchParams({}, { replace: true });
     }
   }, [searchParams, setSearchParams]);
@@ -205,7 +219,7 @@ export default function BibleReader() {
   // Timer contínuo (1s) com auto-sync a cada 30s e pausa quando a aba fica oculta
   useEffect(() => {
     const interval = setInterval(() => {
-      if (document.visibilityState !== "visible") return;
+      if (document.visibilityState !== "visible" || readerViewRef.current !== "read") return;
       setSessionSeconds((s) => s + 1);
       pendingSecondsRef.current += 1;
 
@@ -373,6 +387,14 @@ export default function BibleReader() {
     setSelectedVerses([]);
   };
 
+  const handleOpenStory = () => {
+    const chosen = verses.filter((v) => selectedVerses.includes(v.verse));
+    const body = chosen.map((v) => v.text).join(" ");
+    const refLabel = `${selectedBook.nome} ${chapter}:${selectedVerses.join(",")}`;
+    setStoryModal({ text: body, ref: refLabel });
+    setSelectedVerses([]);
+  };
+
   const runSearch = async (query: string) => {
     setSearchText(query);
     if (query.trim().length < 3) {
@@ -518,9 +540,54 @@ export default function BibleReader() {
             </Link>
           </div>
         </div>
+
+        {/* Sub-bar: Leitura vs Planos + Ofensiva */}
+        <div className="max-w-3xl mx-auto px-3 sm:px-6 pb-2.5 flex items-center justify-between gap-2">
+          <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-white/5 border border-slate-200/70 dark:border-white/10">
+            <button
+              onClick={() => setReaderView("read")}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                readerView === "read"
+                  ? "bg-white dark:bg-[#1B3B6B] text-slate-900 dark:text-white shadow-sm"
+                  : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white"
+              }`}
+            >
+              <BookOpen size={13} />
+              Leitura
+            </button>
+            <button
+              onClick={() => {
+                flushReadingTime();
+                setReaderView("plans");
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                readerView === "plans"
+                  ? "bg-white dark:bg-[#1B3B6B] text-slate-900 dark:text-white shadow-sm"
+                  : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white"
+              }`}
+            >
+              <ListChecks size={13} />
+              Planos
+            </button>
+          </div>
+
+          <button
+            onClick={() => {
+              flushReadingTime();
+              setReaderView("plans");
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/12 border border-amber-500/25 text-amber-700 dark:text-amber-300 text-xs font-bold"
+            title="Sua sequência de dias consecutivos lendo a Bíblia"
+          >
+            <Flame size={13} className="text-amber-500 fill-amber-500/30" />
+            <span>
+              {user?.streak_days || 0} {(user?.streak_days || 0) === 1 ? "dia" : "dias"}
+            </span>
+          </button>
+        </div>
       </header>
 
-      {/* Main Reading Content */}
+      {/* Main Reading Content or Guided Plans */}
       <div
         ref={readerScrollRef}
         onClick={() => {
@@ -529,7 +596,17 @@ export default function BibleReader() {
         }}
         className="flex-1 overflow-y-auto px-5 sm:px-8 py-6 sm:py-10"
       >
-        {loading ? (
+        {readerView === "plans" ? (
+          <div className="max-w-2xl mx-auto pb-24">
+            <ReadingPlansPanel
+              onOpenChapter={(bookId, ch) => {
+                setSelectedBook(findBookByIdOrName(bookId));
+                setChapter(ch);
+                setReaderView("read");
+              }}
+            />
+          </div>
+        ) : loading ? (
           <div className="h-full flex flex-col items-center justify-center gap-3 text-slate-400">
             <Loader2 className="animate-spin text-[#1B3B6B] dark:text-blue-400" size={28} />
             <p className="text-xs font-medium">Carregando {activeVersionObj.shortName}...</p>
@@ -665,7 +742,15 @@ export default function BibleReader() {
               </div>
 
               {/* Ações */}
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                <button
+                  onClick={handleOpenStory}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/25 hover:bg-amber-500/35 text-amber-200 border border-amber-400/30 text-xs font-bold transition-colors"
+                  title="Criar imagem para Story / Status"
+                >
+                  <Sparkles size={14} />
+                  <span>Story</span>
+                </button>
                 <button
                   onClick={handleFavoriteSelected}
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold transition-colors"
@@ -875,6 +960,7 @@ export default function BibleReader() {
                       const b = findBookByIdOrName(res.bookId);
                       setSelectedBook(b);
                       setChapter(res.chapter);
+                      setReaderView("read");
                       setShowSearchModal(false);
                     }}
                     className="w-full text-left p-3.5 rounded-2xl bg-slate-50 dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
@@ -892,6 +978,14 @@ export default function BibleReader() {
           </div>
         </div>
       )}
+      {/* Gerador de Cartão de Versículo para Stories */}
+      <VerseStoryGenerator
+        open={!!storyModal}
+        onClose={() => setStoryModal(null)}
+        verseText={storyModal?.text || ""}
+        reference={storyModal?.ref || ""}
+        versionLabel={activeVersionObj.shortName}
+      />
     </div>
   );
 }

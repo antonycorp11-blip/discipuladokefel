@@ -1,5 +1,15 @@
 import { useSearchParams } from "react-router-dom";
-import { FileText, BarChart3, Users, UserCog, ShieldCheck, UserPlus } from "lucide-react";
+import {
+  FileText,
+  BarChart3,
+  Users,
+  UserCog,
+  ShieldCheck,
+  UserPlus,
+  Cake,
+  BookHeart,
+  QrCode,
+} from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { AdminReports } from "./AdminReports";
 import { Analytics } from "./Analytics";
@@ -7,8 +17,20 @@ import { CellManagement } from "./CellManagement";
 import { UserManagement } from "./UserManagement";
 import { LeaderInvitesPanel } from "./LeaderInvitesPanel";
 import { MemberPreRegisterPanel } from "./MemberPreRegisterPanel";
+import { CareAndCelebrationsPanel } from "./CareAndCelebrationsPanel";
+import { ContentManagerPanel } from "./ContentManagerPanel";
+import { WorshipQRPanel } from "./WorshipQRPanel";
 
-type HubTab = "lideres" | "membros" | "celulas" | "relatorios" | "analise" | "usuarios";
+type HubTab =
+  | "lideres"
+  | "membros"
+  | "cuidado"
+  | "conteudo"
+  | "culto-qr"
+  | "celulas"
+  | "relatorios"
+  | "analise"
+  | "usuarios";
 
 export function ManagementHub() {
   const { user } = useAuth();
@@ -27,6 +49,9 @@ export function ManagementHub() {
   const tabs: Array<{ id: HubTab; label: string; icon: any; masterOnly?: boolean }> = [
     { id: "lideres", label: "Líderes", icon: ShieldCheck, masterOnly: true },
     { id: "membros", label: "Cadastrar Membros", icon: UserPlus },
+    { id: "cuidado", label: "Aniversários & Batismo", icon: Cake },
+    { id: "conteudo", label: "Devocional & Estudo", icon: BookHeart },
+    { id: "culto-qr", label: "QR do Culto", icon: QrCode, masterOnly: true },
     { id: "celulas", label: isMaster ? "Células" : "Minha Célula", icon: Users },
     { id: "relatorios", label: "Relatórios", icon: FileText },
     { id: "analise", label: "Indicadores", icon: BarChart3, masterOnly: true },
@@ -81,6 +106,9 @@ export function ManagementHub() {
       <div>
         {activeTab === "lideres" && isMaster && <LeaderInvitesPanel />}
         {activeTab === "membros" && <MemberPreRegisterPanel />}
+        {activeTab === "cuidado" && <CareAndCelebrationsPanel />}
+        {activeTab === "conteudo" && <ContentManagerPanel />}
+        {activeTab === "culto-qr" && isMaster && <WorshipQRPanel />}
         {activeTab === "celulas" && <CellManagement embedded />}
         {activeTab === "relatorios" && <AdminReports embedded />}
         {activeTab === "analise" && isMaster && <Analytics embedded />}
