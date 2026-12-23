@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Mail,
@@ -12,6 +12,7 @@ import {
   MessageCircle,
 } from "lucide-react";
 import { KNOWN_DEVICE_KEY, useAuth } from "@/context/AuthContext";
+import { getInvitedCell, setInvitedCell } from "@/lib/invite";
 import { InstallAppGuide } from "./InstallAppGuide";
 import { SignupChat } from "./SignupChat";
 
@@ -20,11 +21,16 @@ type AuthMode = "login" | "register" | "forgot";
 export function Login() {
   const { login, resetPassword } = useAuth();
   const [searchParams] = useSearchParams();
-  const initialCellId = searchParams.get("celula") || undefined;
+  const linkedCellId = searchParams.get("celula") || undefined;
+  const [initialCellId] = useState(() => linkedCellId || getInvitedCell());
+
+  useEffect(() => {
+    if (linkedCellId) setInvitedCell(linkedCellId);
+  }, [linkedCellId]);
 
   // Quem nunca entrou neste aparelho começa pelo cadastro
   const [mode, setMode] = useState<AuthMode>(() =>
-    initialCellId || searchParams.get("modo") === "cadastro" || !localStorage.getItem(KNOWN_DEVICE_KEY)
+    linkedCellId || searchParams.get("modo") === "cadastro" || !localStorage.getItem(KNOWN_DEVICE_KEY)
       ? "register"
       : "login"
   );

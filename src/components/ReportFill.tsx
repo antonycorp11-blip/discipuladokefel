@@ -23,7 +23,8 @@ export function ReportFill() {
   const [newVisitor, setNewVisitor] = useState("");
   const [decisoes, setDecisoes] = useState(0);
   const [observacoes, setObservacoes] = useState("");
-  const [existingReportId, setExistingReportId] = useState<string | null>(null);
+
+  const [jaEnviado, setJaEnviado] = useState(false);
 
   const [enviando, setEnviando] = useState(false);
   const [sucesso, setSucesso] = useState(false);
@@ -49,7 +50,7 @@ export function ReportFill() {
     setNewVisitor("");
     setDecisoes(0);
     setObservacoes("");
-    setExistingReportId(null);
+    setJaEnviado(false);
 
     const loadCellData = async () => {
       setLoading(true);
@@ -63,13 +64,11 @@ export function ReportFill() {
           .select("id, nome")
           .eq("celula_id", selectedCelula.id)
           .order("nome", { ascending: true }),
-        supabase
-          .from("kefel_relatorios")
-          .select("*")
-          .eq("celula_id", selectedCelula.id)
-          .eq("tipo", tipo)
-          .eq("referencia", ref)
-          .maybeSingle(),
+        supabase.rpc("kefel_abrir_relatorio_link", {
+          p_celula_id: selectedCelula.id,
+          p_tipo: tipo,
+          p_referencia: ref,
+        }),
       ]);
 
       if (!active) return;
@@ -79,7 +78,7 @@ export function ReportFill() {
 
       if (existingRes.data) {
         const rep = existingRes.data as any;
-        setExistingReportId(rep.id);
+        setJaEnviado(true);
         const memberSet = new Set(list.map((m: any) => m.nome));
         const names: string[] = Array.isArray(rep.presentes_nomes) ? rep.presentes_nomes : [];
         setSelectedMembros(names.filter((n) => memberSet.has(n)));
@@ -120,32 +119,19 @@ export function ReportFill() {
 
     setEnviando(true);
     try {
-      if (existingReportId) {
-        await supabase.from("kefel_relatorios").delete().eq("id", existingReportId);
-      } else {
-        await supabase
-          .from("kefel_relatorios")
-          .delete()
-          .eq("celula_id", selectedCelula.id)
-          .eq("referencia", ref)
-          .eq("tipo", tipo);
-      }
-
-      const { error } = await supabase.from("kefel_relatorios").insert({
-        celula_id: selectedCelula.id,
-        lider_id: selectedCelula.lider_id || null,
-        tipo,
-        presentes: totalPresentes,
-        visitantes: visitantes.length,
-        decisoes: Number(decisoes) || 0,
-        observacoes: observacoes.trim() || null,
-        presentes_nomes: [...selectedMembros, ...visitantes],
-        data: new Date().toISOString().split("T")[0],
-        referencia: ref,
-        meta_exigida: meta,
+      // Substitui o relatório anterior da mesma célula, tipo e referência
+      const { data, error } = await supabase.rpc("kefel_enviar_relatorio_link", {
+        p_celula_id: selectedCelula.id,
+        p_tipo: tipo,
+        p_referencia: ref,
+        p_nomes: [...selectedMembros, ...visitantes],
+        p_visitantes: visitantes.length,
+        p_decisoes: Number(decisoes) || 0,
+        p_observacoes: observacoes.trim() || null,
       });
 
       if (error) throw error;
+      if (!data?.success) throw new Error(data?.message);
       setSucesso(true);
     } catch (err: any) {
       showToast("Erro ao enviar relatório: " + (err?.message || ""), "error");
@@ -218,7 +204,7 @@ export function ReportFill() {
           <div className="space-y-5">
             <div>
               <h1 className="font-heading text-2xl font-extrabold">{selectedCelula.nome}</h1>
-              {existingReportId && (
+              {jaEnviado && (
                 <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
                   Editando relatório já enviado para esta referência.
                 </p>

@@ -30,6 +30,7 @@ import {
   Check,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
+import { InviteMembers } from "./InviteMembers";
 import { useAuth } from "@/context/AuthContext";
 import {
   supabase,
@@ -415,6 +416,8 @@ export function Home() {
           </Link>
         </div>
       </div>
+
+      <InviteMembers />
 
       {/* Banner Dourado de Selo do Culto */}
       <AnimatePresence>

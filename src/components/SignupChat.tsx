@@ -22,7 +22,8 @@ import {
   type CadastroMembro,
   type NomeDaCelula,
 } from "@/lib/memberSignup";
-import { isIOSDevice, isStandalone } from "@/lib/pwa";
+import { clearInvitedCell } from "@/lib/invite";
+import { isMobileDevice, isStandalone, useNativeInstall } from "@/lib/pwa";
 import { InstallAppGuide } from "./InstallAppGuide";
 
 type TextStep = "nomeCompleto" | "nascimento" | "telefone" | "email" | "senha";
@@ -204,6 +205,8 @@ export function SignupChat({
   const [names, setNames] = useState<NomeDaCelula[] | null>(null);
   const [namesError, setNamesError] = useState(false);
   const [showInstall, setShowInstall] = useState(false);
+  const [triedInstall, setTriedInstall] = useState(false);
+  const { install } = useNativeInstall();
 
   const nextId = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -279,11 +282,12 @@ export function SignupChat({
         `Paz, ${firstName(existingUser.nome)}! 👋 Vamos completar seu cadastro?`,
         "Qual é a sua célula?",
       ]);
-    } else if (isIOSDevice && !isStandalone()) {
-      // No iPhone o app salvo não aproveita o login do Safari: melhor salvar antes de cadastrar
+    } else if (isMobileDevice && !isStandalone()) {
+      // No iPhone o app salvo não aproveita o login do Safari. Por isso, no celular,
+      // o cadastro só começa depois de salvar o app.
       ask("instalar", [
-        "Paz! 👋 Eu vou te ajudar a entrar no app do Kefel.",
-        "No iPhone, o melhor é salvar o app primeiro e fazer o cadastro dentro dele. Assim você nunca mais precisa entrar de novo.",
+        "Paz! 👋 Que bom ter você no Kefel.",
+        "Antes do cadastro, salve o app no seu celular. É rapidinho, e depois é só tocar no ícone: ele não pede login de novo.",
       ]);
     } else {
       ask("celula", ["Paz! 👋 Vou fazer seu cadastro no Kefel. Leva 1 minutinho.", "Qual é a sua célula?"]);
@@ -292,6 +296,27 @@ export function SignupChat({
     // Só na abertura do chat
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /** Depois de tentar salvar: o cadastro continua no app, aberto pelo ícone */
+  const askToOpenApp = () => {
+    const celula = celulas?.find((c) => c.id === initialCellId);
+    setTriedInstall(true);
+    ask("instalar", [
+      `Salvou? Agora feche esta página e abra o Kefel pelo ícone novo na tela do celular.${
+        celula ? ` Lá dentro, sua célula é a ${celula.nome.trim()}.` : ""
+      } Te espero lá! 😉`,
+    ]);
+  };
+
+  const saveApp = async () => {
+    // Android com instalação em um toque; nos outros casos, mostra o passo a passo
+    if (install) {
+      if (await install()) askToOpenApp();
+      else setTriedInstall(true);
+    } else {
+      setShowInstall(true);
+    }
+  };
 
   const fetchNames = async (cell: KefelCelula, a: Answers) => {
     clearTimeout(timer.current);
@@ -407,7 +432,7 @@ export function SignupChat({
     setStep("enviando");
 
     if (existingUser) {
-      const error = await saveMemberSignup(existingUser.id, cadastro);
+      const error = await saveMemberSignup(cadastro);
       if (error) {
         console.error("[Cadastro] Erro ao salvar:", error);
         ask("confirmar", ["Não consegui salvar agora. Confira sua internet e tente de novo:"]);
@@ -422,6 +447,7 @@ export function SignupChat({
     // Lido pelo Layout: abre o passo a passo de salvar o app assim que a pessoa entra
     sessionStorage.setItem("kefel_show_install_guide", "1");
     const res = await register({ email: answers.email, password: answers.senha, cadastro });
+    if (res.success) clearInvitedCell();
     if (res.success && !res.needsEmailConfirmation) return; // o app abre sozinho
 
     sessionStorage.removeItem("kefel_show_install_guide");
@@ -810,20 +836,23 @@ export function SignupChat({
           {step === "instalar" && (
             <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}>
               <button
-                onClick={() => setShowInstall(true)}
+                onClick={saveApp}
                 className="w-full py-4 rounded-2xl btn-premium text-[15px] font-bold flex items-center justify-center gap-2"
               >
-                <Smartphone size={18} /> Me mostra como salvar
+                <Smartphone size={18} /> {triedInstall ? "Ver de novo como salvar" : "Salvar o app"}
               </button>
-              <button
-                onClick={() => {
-                  push("user", "Cadastrar por aqui mesmo");
-                  goTo("celula", answers);
-                }}
-                className={linkClass}
-              >
-                Cadastrar por aqui mesmo
-              </button>
+              {/* Só aparece depois de tentar, para ninguém ficar travado num celular que não salva */}
+              {triedInstall && (
+                <button
+                  onClick={() => {
+                    push("user", "Não consegui salvar");
+                    goTo("celula", answers, false, ["Sem problema, vamos fazer por aqui."]);
+                  }}
+                  className={linkClass}
+                >
+                  Não consegui salvar
+                </button>
+              )}
             </motion.div>
           )}
 
@@ -865,9 +894,7 @@ export function SignupChat({
         open={showInstall}
         onClose={() => {
           setShowInstall(false);
-          if (step === "instalar") {
-            ask("instalar", ["Salvou? Então feche o Safari, abra o Kefel pelo ícone novo e faça seu cadastro por lá. Te espero! 😉"]);
-          }
+          if (step === "instalar") askToOpenApp();
         }}
       />
     </>

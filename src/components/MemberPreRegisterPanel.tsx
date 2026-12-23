@@ -14,10 +14,10 @@ import {
 } from "lucide-react";
 import { supabase, type KefelCelula, type KefelMembroConvite } from "@/lib/supabase";
 import { useAuth } from "@/context/AuthContext";
+import { loadInvitableCells, shareSignupOnWhatsApp, signupLink } from "@/lib/invite";
 
 export function MemberPreRegisterPanel() {
   const { user, showToast } = useAuth();
-  const isMaster = user?.role === "master";
 
   const [celulas, setCelulas] = useState<KefelCelula[]>([]);
   const [selectedCelulaId, setSelectedCelulaId] = useState<string>("");
@@ -32,18 +32,15 @@ export function MemberPreRegisterPanel() {
   const [copiedLink, setCopiedLink] = useState(false);
 
   const loadCells = useCallback(async () => {
-    const { data } = await supabase.from("kefel_celulas").select("*").order("nome");
-    const all = (data || []) as KefelCelula[];
-    const allowed = isMaster
-      ? all
-      : all.filter((c) => c.lider_id === user?.id || c.id === user?.celula_id);
+    if (!user) return;
+    const allowed = await loadInvitableCells(user).catch(() => []);
 
     setCelulas(allowed);
     if (allowed.length > 0 && !selectedCelulaId) {
       setSelectedCelulaId(allowed[0].id);
     }
     setLoading(false);
-  }, [isMaster, user?.id, user?.celula_id, selectedCelulaId]);
+  }, [user?.id, user?.role, user?.celula_id, selectedCelulaId]);
 
   const loadPreMembers = useCallback(async (celId: string) => {
     if (!celId) {
@@ -102,9 +99,7 @@ export function MemberPreRegisterPanel() {
   };
 
   const currentCell = celulas.find((c) => c.id === selectedCelulaId);
-  const cellInviteLink = selectedCelulaId
-    ? `${window.location.origin}/login?celula=${selectedCelulaId}&modo=cadastro`
-    : "";
+  const cellInviteLink = selectedCelulaId ? signupLink(selectedCelulaId) : "";
 
   const handleCopyCellLink = () => {
     if (!cellInviteLink) return;
@@ -115,9 +110,7 @@ export function MemberPreRegisterPanel() {
   };
 
   const handleShareCellWhatsApp = () => {
-    if (!cellInviteLink || !currentCell) return;
-    const msg = `Paz! 🙌\n\nO novo app do *Kefel Discipulado* chegou! Seu nome já está cadastrado na *${currentCell.nome}*.\n\nToque no link abaixo, escolha seu nome e complete com seu e-mail, senha e WhatsApp:\n${cellInviteLink}`;
-    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`, "_blank");
+    if (currentCell) shareSignupOnWhatsApp(currentCell);
   };
 
   if (loading) {

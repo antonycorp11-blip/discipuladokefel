@@ -116,7 +116,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Cadastro do chat ainda não gravado (conta nova, e-mail confirmado depois ou queda de internet)
       const cadastro = meta.cadastro as CadastroMembro | undefined;
       if (profile && cadastro && !profile.data_nascimento) {
-        const saveError = await saveMemberSignup(authUser.id, cadastro);
+        const saveError = await saveMemberSignup(cadastro);
         if (saveError) console.error("[Auth] Cadastro será salvo na próxima abertura:", saveError);
         else profile = await loadProfile(authUser.id);
       }

@@ -129,7 +129,8 @@ BEGIN
 
   UPDATE public.kefel_profiles
      SET nome = v_nome,
-         celula_id = coalesce(p_celula_id, celula_id),
+         -- Líder só troca de célula pelo master
+         celula_id = CASE WHEN role = 'lider' THEN celula_id ELSE coalesce(p_celula_id, celula_id) END,
          data_nascimento = coalesce(p_data_nascimento, data_nascimento),
          batizado = coalesce(p_batizado, false),
          telefone = coalesce(nullif(p_telefone, ''), telefone),
