@@ -1,24 +1,24 @@
 import { createClient } from '@supabase/supabase-js';
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string;
-const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
+// Endereço e chave pública do projeto (a chave "publishable" é feita para ficar no
+// app: quem protege os dados são as regras de acesso do banco). Ficam aqui, e não
+// nas variáveis antigas VITE_SUPABASE_*, que na Vercel ainda apontam para o banco anterior.
+const SUPABASE_URL =
+  import.meta.env.VITE_KEFEL_SUPABASE_URL || 'https://ojfnqcajbhvlqtprrfxg.supabase.co';
+const SUPABASE_KEY =
+  import.meta.env.VITE_KEFEL_SUPABASE_KEY || 'sb_publishable_bdYCu6R2RfBGK0IYfUqKmg_yEdGl_8V';
 
-if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
-  console.warn('[Supabase] VITE_SUPABASE_URL ou VITE_SUPABASE_ANON_KEY não configuradas no .env');
-}
+// Nome novo de propósito: a sessão do banco anterior não vale neste
+export const AUTH_STORAGE_KEY = 'kefel_auth_v3';
 
-export const supabase = createClient(
-  SUPABASE_URL || 'https://placeholder.supabase.co',
-  SUPABASE_ANON_KEY || 'placeholder-key',
-  {
-    auth: {
-      persistSession: true,
-      autoRefreshToken: true,
-      detectSessionInUrl: true,
-      storageKey: 'kefel_auth_session',
-    },
-  }
-);
+export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
+  auth: {
+    persistSession: true,
+    autoRefreshToken: true,
+    detectSessionInUrl: true,
+    storageKey: AUTH_STORAGE_KEY,
+  },
+});
 
 export type KefelRole = 'master' | 'lider' | 'membro';
 

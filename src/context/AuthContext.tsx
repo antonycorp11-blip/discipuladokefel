@@ -1,12 +1,29 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
-import { supabase, type KefelProfile, type KefelRole, type LastBibleReading } from "@/lib/supabase";
+import { isAuthRetryableFetchError } from "@supabase/supabase-js";
+import { AUTH_STORAGE_KEY, supabase, type KefelProfile, type KefelRole, type LastBibleReading } from "@/lib/supabase";
+import { saveMemberSignup, type CadastroMembro } from "@/lib/memberSignup";
+import { keepStorage } from "@/lib/pwa";
 import { motion, AnimatePresence } from "motion/react";
 import { CheckCircle2, AlertCircle, Info } from "lucide-react";
 
 const MASTER_EMAIL = "antonycorp11@gmail.com";
 
+// Último perfil carregado: abre o app na hora, mesmo sem internet
+const PROFILE_CACHE_KEY = "kefel_profile_cache";
+// Marca que este aparelho já teve uma conta (mostra "Entrar" em vez de "Primeiro acesso")
+export const KNOWN_DEVICE_KEY = "kefel_ja_entrou";
+
+function readCachedProfile(): KefelProfile | null {
+  try {
+    return JSON.parse(localStorage.getItem(PROFILE_CACHE_KEY) || "null");
+  } catch {
+    return null;
+  }
+}
+
 interface AuthResult {
   success: boolean;
+  emailInUse?: boolean;
   message?: string;
   needsEmailConfirmation?: boolean;
 }
@@ -14,14 +31,13 @@ interface AuthResult {
 interface AuthContextType {
   user: KefelProfile | null;
   loading: boolean;
+  offline: boolean;
   login: (email: string, password: string) => Promise<AuthResult>;
   logout: () => Promise<void>;
   register: (params: {
-    nome: string;
     email: string;
     password: string;
-    celulaId?: string | null;
-    telefone?: string;
+    cadastro: CadastroMembro;
   }) => Promise<AuthResult>;
   resetPassword: (email: string) => Promise<AuthResult>;
   updateReadingTime: (
@@ -39,11 +55,14 @@ interface AuthContextType {
   showToast: (message: string, type?: "success" | "error" | "info") => void;
 }
 
+type AuthUserLike = { id: string; email?: string; user_metadata?: Record<string, any> };
+
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<KefelProfile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [offline, setOffline] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" | "info" } | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -53,6 +72,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     toastTimerRef.current = setTimeout(() => setToast(null), 3500);
   }, []);
 
+  // Lança erro em falha de rede/banco; null significa que o perfil não existe
   const loadProfile = useCallback(async (userId: string): Promise<KefelProfile | null> => {
     const { data, error } = await supabase
       .from("kefel_profiles")
@@ -60,99 +80,142 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .eq("id", userId)
       .maybeSingle();
 
-    if (error) {
-      console.error("[Auth] Erro ao buscar perfil:", error.message);
-      return null;
-    }
+    if (error) throw error;
     return data as KefelProfile | null;
   }, []);
 
-  const ensureProfile = useCallback(
-    async (authUser: { id: string; email?: string; user_metadata?: Record<string, any> }): Promise<KefelProfile | null> => {
-      const existing = await loadProfile(authUser.id);
-      if (existing) return existing;
-
-      // Cria perfil padrão com segurança (sempre 'membro', exceto e-mail master configurado)
+  const resolveProfile = useCallback(
+    async (authUser: AuthUserLike): Promise<KefelProfile | null> => {
       const emailClean = (authUser.email || "").trim().toLowerCase();
-      const role: KefelRole = emailClean === MASTER_EMAIL ? "master" : "membro";
-      const nome =
-        authUser.user_metadata?.nome?.trim() ||
-        emailClean.split("@")[0] ||
-        "Membro";
-      const celulaId = authUser.user_metadata?.celula_id || null;
-      const telefone = authUser.user_metadata?.telefone || null;
+      const meta = authUser.user_metadata || {};
+      let profile = await loadProfile(authUser.id);
 
-      const { data: created, error } = await supabase
-        .from("kefel_profiles")
-        .upsert(
+      if (!profile) {
+        // Cria perfil padrão com segurança (sempre 'membro', exceto e-mail master configurado).
+        // ignoreDuplicates: nunca sobrescreve um perfil que já existe.
+        const role: KefelRole = emailClean === MASTER_EMAIL ? "master" : "membro";
+        const { error } = await supabase.from("kefel_profiles").upsert(
           {
             id: authUser.id,
             email: emailClean,
-            nome,
+            nome: meta.nome?.trim() || emailClean.split("@")[0] || "Membro",
             role,
-            celula_id: celulaId,
-            telefone,
+            celula_id: meta.celula_id || null,
+            telefone: meta.telefone || null,
             tempo_leitura_total: 0,
             cultos_presenca: 0,
             celulas_presenca: 0,
             badges: [],
           },
-          { onConflict: "id" }
-        )
-        .select("*")
-        .single();
-
-      if (error) {
-        console.error("[Auth] Erro ao criar perfil automático:", error.message);
-        if (emailClean === MASTER_EMAIL) {
-          return {
-            id: authUser.id,
-            email: emailClean,
-            nome: nome || "Master",
-            role: "master",
-            tempo_leitura_total: 0,
-          };
-        }
-        return null;
+          { onConflict: "id", ignoreDuplicates: true }
+        );
+        if (error) throw error;
+        profile = await loadProfile(authUser.id);
       }
 
-      return created as KefelProfile;
+      // Cadastro do chat ainda não gravado (conta nova, e-mail confirmado depois ou queda de internet)
+      const cadastro = meta.cadastro as CadastroMembro | undefined;
+      if (profile && cadastro && !profile.data_nascimento) {
+        const saveError = await saveMemberSignup(cadastro);
+        if (saveError) console.error("[Auth] Cadastro será salvo na próxima abertura:", saveError);
+        else profile = await loadProfile(authUser.id);
+      }
+
+      return profile;
     },
     [loadProfile]
   );
 
+  // Evita criar/completar o mesmo perfil duas vezes ao mesmo tempo
+  const pendingProfile = useRef<{ id: string; promise: Promise<KefelProfile | null> } | null>(null);
+  const ensureProfile = useCallback(
+    (authUser: AuthUserLike): Promise<KefelProfile | null> => {
+      if (pendingProfile.current?.id === authUser.id) return pendingProfile.current.promise;
+      const promise = resolveProfile(authUser).finally(() => {
+        pendingProfile.current = null;
+      });
+      pendingProfile.current = { id: authUser.id, promise };
+      return promise;
+    },
+    [resolveProfile]
+  );
+
   const refreshProfile = useCallback(async () => {
     const { data: { user: authUser } } = await supabase.auth.getUser();
-    if (authUser) {
+    if (!authUser) return;
+    try {
       const profile = await loadProfile(authUser.id);
       if (profile) setUser(profile);
+    } catch (err: any) {
+      console.error("[Auth] Erro ao atualizar perfil:", err?.message || err);
     }
   }, [loadProfile]);
 
   useEffect(() => {
+    if (!user) return;
+    try {
+      localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(user));
+      localStorage.setItem(KNOWN_DEVICE_KEY, "1");
+    } catch {
+      // Armazenamento cheio ou bloqueado: o app continua funcionando sem cache
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (user?.id) keepStorage();
+  }, [user?.id]);
+
+  useEffect(() => {
     let mounted = true;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let entered = false;
+
+    const enterWithCache = (cached: KefelProfile) => {
+      if (entered) return;
+      entered = true;
+      setUser(cached);
+      setLoading(false);
+    };
 
     const initSession = async () => {
+      const cached = readCachedProfile();
+      // Entra direto com o último perfil e confere a sessão em segundo plano.
+      // Sem esperar getSession: sem internet, renovar o token leva até 30s.
+      if (cached && localStorage.getItem(AUTH_STORAGE_KEY)) enterWithCache(cached);
       try {
-        const { data: { session } } = await supabase.auth.getSession();
+        const { data: { session }, error } = await supabase.auth.getSession();
         if (!mounted) return;
-        if (session?.user) {
-          const profile = await ensureProfile(session.user);
-          if (mounted) setUser(profile);
-        } else {
+
+        if (!session?.user) {
+          // Sem internet para renovar a sessão: ela continua salva, então não pede login
+          if (error && isAuthRetryableFetchError(error)) {
+            throw error;
+          }
           setUser(null);
+          setLoading(false);
+          return;
         }
+
+        const profile = await ensureProfile(session.user);
+        if (!mounted) return;
+        setOffline(false);
+        setUser(profile);
+        setLoading(false);
       } catch (err) {
         console.error("[Auth] Erro ao inicializar sessão:", err);
-      } finally {
-        if (mounted) setLoading(false);
+        // Falha de conexão não é logout: tenta de novo em vez de mostrar o login
+        if (mounted) {
+          setOffline(true);
+          retryTimer = setTimeout(initSession, 3000);
+        }
       }
     };
 
     initSession();
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === "SIGNED_OUT" || !session?.user) {
+      if (event === "SIGNED_OUT") {
+        localStorage.removeItem(PROFILE_CACHE_KEY);
         if (mounted) {
           setUser(null);
           setLoading(false);
@@ -160,13 +223,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      if (event === "SIGNED_IN" || event === "USER_UPDATED" || event === "TOKEN_REFRESHED") {
+      if (session?.user && (event === "SIGNED_IN" || event === "USER_UPDATED" || event === "TOKEN_REFRESHED")) {
         // Defer DB fetch to avoid Supabase auth lock deadlocks
         setTimeout(async () => {
-          const profile = await ensureProfile(session.user);
-          if (mounted) {
-            setUser(profile);
-            setLoading(false);
+          try {
+            const profile = await ensureProfile(session.user);
+            if (mounted && profile) {
+              setUser(profile);
+              setLoading(false);
+            }
+          } catch (err: any) {
+            console.error("[Auth] Erro ao atualizar perfil:", err?.message || err);
           }
         }, 0);
       }
@@ -174,6 +241,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     return () => {
       mounted = false;
+      clearTimeout(retryTimer);
       subscription.unsubscribe();
     };
   }, [ensureProfile]);
@@ -196,93 +264,70 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (data.user) {
-      const profile = await ensureProfile(data.user);
-      setUser(profile);
+      try {
+        setUser(await ensureProfile(data.user));
+      } catch {
+        return { success: false, message: "Sem conexão. Verifique sua internet e tente de novo." };
+      }
     }
 
     return { success: true };
   };
 
   const register = async ({
-    nome,
     email,
     password,
-    celulaId,
-    telefone,
+    cadastro,
   }: {
-    nome: string;
     email: string;
     password: string;
-    celulaId?: string | null;
-    telefone?: string;
+    cadastro: CadastroMembro;
   }): Promise<AuthResult> => {
-    const emailClean = email.trim().toLowerCase();
-    const telClean = (telefone || "").replace(/\D/g, "") || null;
-    const nomeClean = nome.trim();
-
-    if (!nomeClean) return { success: false, message: "Informe seu nome completo." };
-    if (password.length < 6) return { success: false, message: "A senha deve ter no mínimo 6 caracteres." };
-
+    // As respostas vão junto com a conta: mesmo que falte confirmar o e-mail
+    // ou a internet caia, ensureProfile grava o cadastro na próxima entrada.
     const { data, error } = await supabase.auth.signUp({
-      email: emailClean,
+      email: email.trim().toLowerCase(),
       password,
       options: {
         data: {
-          nome: nomeClean,
-          celula_id: celulaId || null,
-          telefone: telClean,
+          nome: cadastro.nome,
+          celula_id: cadastro.celula_id,
+          telefone: cadastro.telefone,
+          cadastro,
         },
         emailRedirectTo: window.location.origin,
       },
     });
 
     if (error) {
-      if (error.message.includes("already registered") || error.message.includes("User already registered")) {
-        return { success: false, message: "Este e-mail já está cadastrado. Tente entrar na sua conta." };
+      if (error.message.includes("already registered")) {
+        return { success: false, emailInUse: true, message: "Este e-mail já tem cadastro." };
       }
-      return { success: false, message: error.message };
+      if (isAuthRetryableFetchError(error)) {
+        return { success: false, message: "Sem conexão. Verifique sua internet e tente de novo." };
+      }
+      return { success: false, message: (error as Error).message };
     }
 
-    if (data.user) {
-      const role: KefelRole = emailClean === MASTER_EMAIL ? "master" : "membro";
-      const { data: profileData, error: insErr } = await supabase
-        .from("kefel_profiles")
-        .upsert(
-          {
-            id: data.user.id,
-            email: emailClean,
-            nome: nomeClean,
-            role,
-            celula_id: celulaId || null,
-            telefone: telClean,
-            tempo_leitura_total: 0,
-            cultos_presenca: 0,
-            celulas_presenca: 0,
-            badges: [],
-          },
-          { onConflict: "id" }
-        )
-        .select("*")
-        .maybeSingle();
-
-      if (insErr) {
-        console.warn("[Auth] Perfil será criado após confirmação:", insErr.message);
+    if (!data.session) {
+      // Com confirmação de e-mail ligada, o Supabase devolve identities vazio se o e-mail já existe
+      if (data.user && data.user.identities?.length === 0) {
+        return { success: false, emailInUse: true, message: "Este e-mail já tem cadastro." };
       }
-
-      if (data.session && profileData) {
-        setUser(profileData as KefelProfile);
-        return { success: true };
-      }
-
-      if (!data.session) {
-        return {
-          success: true,
-          needsEmailConfirmation: true,
-          message: "Conta criada! Verifique seu e-mail para confirmar o cadastro e depois faça login.",
-        };
-      }
+      return {
+        success: true,
+        needsEmailConfirmation: true,
+        message: "Conta criada! Confirme pelo link que enviamos ao seu e-mail e depois entre.",
+      };
     }
 
+    try {
+      setUser(await ensureProfile(data.session.user));
+    } catch (err: any) {
+      // A conta existe e a sessão está salva; o perfil é criado assim que a conexão voltar
+      console.error("[Auth] Erro ao criar perfil:", err?.message || err);
+      return { success: false, message: "Sua conta foi criada, mas a conexão caiu. Feche e abra o app para concluir." };
+    }
     return { success: true };
   };
 
@@ -302,8 +347,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = async () => {
-    await supabase.auth.signOut();
+    // Só neste aparelho: o padrão do Supabase derruba a sessão de todos os outros
+    await supabase.auth.signOut({ scope: "local" });
     localStorage.removeItem("kefel_member_data");
+    localStorage.removeItem(PROFILE_CACHE_KEY);
     setUser(null);
   };
 
@@ -448,6 +495,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         user,
         loading,
+        offline,
         login,
         logout,
         register,

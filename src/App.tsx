@@ -24,19 +24,21 @@ import { AuthProvider, useAuth } from "./context/AuthContext";
 import { DarkModeProvider } from "./context/DarkModeContext";
 import { supabase } from "./lib/supabase";
 
-function LoadingScreen() {
+function LoadingScreen({ offline }: { offline: boolean }) {
   return (
     <div className="min-h-dvh bg-ambient flex flex-col items-center justify-center gap-4">
       <div className="w-20 h-20 rounded-3xl hero-celestial p-3.5 flex items-center justify-center animate-pulse">
-        <img src="/logo.png" alt="Kefel" className="w-full h-full object-contain brightness-0 invert" />
+        <img src="/logo-mark.png" alt="Kefel" className="w-full h-full object-contain" />
       </div>
-      <p className="text-slate-400 text-sm font-medium">Carregando...</p>
+      <p className="text-slate-400 text-sm font-medium">
+        {offline || !navigator.onLine ? "Sem conexão. Tentando de novo..." : "Carregando..."}
+      </p>
     </div>
   );
 }
 
 function AppRoutes() {
-  const { user, loading } = useAuth();
+  const { user, loading, offline } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [skippedOnboarding, setSkippedOnboarding] = useState(false);
@@ -51,7 +53,7 @@ function AppRoutes() {
     }
   }, [user, location.pathname, navigate]);
 
-  if (loading) return <LoadingScreen />;
+  if (loading) return <LoadingScreen offline={offline} />;
 
   // Rotas públicas especiais
   if (location.pathname.startsWith("/relatorio/")) {
@@ -84,6 +86,7 @@ function AppRoutes() {
 
   if (
     !user.celula_id &&
+    !user.data_nascimento &&
     user.role !== "master" &&
     !skippedOnboarding &&
     !location.pathname.startsWith("/checkin-culto/")

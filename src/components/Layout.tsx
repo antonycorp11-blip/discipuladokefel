@@ -57,7 +57,7 @@ export function Layout() {
       <aside className="hidden lg:flex lg:flex-col lg:w-68 lg:fixed lg:inset-y-0 border-r border-slate-200/70 dark:border-white/10 bg-white/80 dark:bg-[#0A1022]/85 backdrop-blur-2xl z-40">
         <div className="px-6 py-6 flex items-center gap-3.5 border-b border-slate-200/60 dark:border-white/10">
           <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#1B3B6B] to-[#2563EB] p-1.5 shadow-lg shadow-blue-900/20 flex items-center justify-center">
-            <img src="/logo.png" alt="Kefel" className="w-full h-full object-contain brightness-0 invert" />
+            <img src="/logo-mark.png" alt="Kefel" className="w-full h-full object-contain" />
           </div>
           <div>
             <p className="font-heading font-extrabold text-base leading-tight text-slate-900 dark:text-white">
@@ -166,7 +166,7 @@ export function Layout() {
             <div className="px-4 h-15 flex items-center justify-between max-w-2xl mx-auto">
               <Link to="/" className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#1B3B6B] to-[#2563EB] p-1 shadow-md shadow-blue-900/20 flex items-center justify-center">
-                  <img src="/logo.png" alt="Kefel" className="w-full h-full object-contain brightness-0 invert" />
+                  <img src="/logo-mark.png" alt="Kefel" className="w-full h-full object-contain" />
                 </div>
                 <span className="font-heading font-extrabold text-base text-slate-900 dark:text-white">
                   Kefel

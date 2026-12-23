@@ -41,10 +41,7 @@ export function LeaderInviteAccept() {
     }
 
     supabase
-      .from("kefel_lider_convites")
-      .select("*, kefel_celulas(id, nome, dia_semana, imagem_url)")
-      .eq("token", token)
-      .maybeSingle()
+      .rpc("kefel_convite_lider", { p_token: token })
       .then(({ data, error: err }) => {
         if (err || !data) {
           setInviteError("Este convite não foi encontrado ou foi removido.");
