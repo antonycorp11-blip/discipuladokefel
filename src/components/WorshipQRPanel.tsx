@@ -219,7 +219,7 @@ export function WorshipQRPanel() {
             <X size={22} />
           </button>
 
-          <img src="/logo.png" alt="Kefel" className="w-16 h-16 object-contain brightness-0 invert mb-4" />
+          <img src="/logo-mark.png" alt="Kefel" className="w-16 h-16 object-contain mb-4" />
           <p className="text-xs font-bold uppercase tracking-[0.25em] text-amber-300">
             Aponte a câmera do celular
           </p>

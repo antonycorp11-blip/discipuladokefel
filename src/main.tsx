@@ -1,5 +1,6 @@
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
+import './lib/pwa'; // captura o convite de instalação antes de qualquer tela
 import App from './App.tsx';
 import './index.css';
 

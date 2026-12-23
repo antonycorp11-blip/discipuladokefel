@@ -7,6 +7,8 @@ if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
   console.warn('[Supabase] VITE_SUPABASE_URL ou VITE_SUPABASE_ANON_KEY não configuradas no .env');
 }
 
+export const AUTH_STORAGE_KEY = 'kefel_auth_session';
+
 export const supabase = createClient(
   SUPABASE_URL || 'https://placeholder.supabase.co',
   SUPABASE_ANON_KEY || 'placeholder-key',
@@ -15,7 +17,7 @@ export const supabase = createClient(
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: true,
-      storageKey: 'kefel_auth_session',
+      storageKey: AUTH_STORAGE_KEY,
     },
   }
 );
